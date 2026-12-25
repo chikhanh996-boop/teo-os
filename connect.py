@@ -69,6 +69,8 @@ def level_needed(name, hints):
 
 def level_of_call(conn, tool, args):
     """Composio gói mọi app sau một công cụ chung, nên phải soi từng lệnh bên trong."""
+    if conn["service"] == "google-tag-manager":  # gtm_tag, gtm_trigger... làm gì là do args.action
+        return level_needed(str(args.get("action") or ""), {})
     if conn["service"] != "composio":
         return tool["needs"]
     if tool["name"] in ("COMPOSIO_SEARCH_TOOLS", "COMPOSIO_GET_TOOL_SCHEMAS", "COMPOSIO_WAIT_FOR_CONNECTIONS"):
@@ -331,7 +333,14 @@ class Program:
         with LOCK:
             old = PROGRAMS.get(conn["id"])
             if not old or old.p.poll() is not None:
-                old = PROGRAMS[conn["id"]] = Program(secret(conn["id"])["fields"])
+                fields = secret(conn["id"])["fields"]
+                if "login_env" in SERVICES[conn["service"]]:  # đăng nhập trên web, rồi đưa phiên đó cho chương trình
+                    token = secret(conn["id"]).get("token")
+                    if not token:
+                        raise NeedLogin("chưa đăng nhập")
+                    names = SERVICES[conn["service"]]["login_env"]
+                    fields = {"command": SERVICES[conn["service"]]["command"], "set": dict(zip(names, (fields["client_id"], fields["client_secret"], token["refresh"])))}
+                old = PROGRAMS[conn["id"]] = Program(fields)
         return old
 
     def __init__(self, fields):
@@ -404,7 +413,7 @@ atexit.register(lambda: [p.stop() for p in PROGRAMS.values()])
 
 
 def rpc(conn, url, method, params):
-    if SERVICES[conn["service"]]["kind"] == "stdio":
+    if "command" in SERVICES[conn["service"]] or SERVICES[conn["service"]]["kind"] == "stdio":
         return Program.of(conn).ask(method, params)
     new = SERVICES[conn["service"]].get("stateless")
     for attempt in (0, 1):
@@ -450,6 +459,8 @@ def servers(conn):
 def load_tools(conn):
     """Hỏi dịch vụ có những công cụ gì. Cũng là phép thử khoá còn dùng được không."""
     service = SERVICES[conn["service"]]
+    if service["kind"] == "keys":
+        return set_row(conn["id"], note="")
     if service["kind"] == "rest":
         if service["test"]:
             rest_get(conn, service["test"], {})
@@ -550,10 +561,12 @@ def hint():
         head = f"- conn={c['id']} {service['name']}" + (f" ({c['name']})" if c["name"] != service["name"] else "") + f", quyền {LEVELS[c['level']]}"
         if c["note"]:
             lines.append(f"{head}: ĐANG LỖI, {c['note']}")
+        elif service["kind"] == "keys":
+            continue  # công cụ của gói nằm ở mục plugin
         elif service["kind"] == "rest":
             lines.append(f"{head}, API: {service['how']} {secret(c['id'])['fields'].get('notes', '')}".rstrip())
         else:
-            lines.append(f"{head}: " + ", ".join(t["name"] for t in json.loads(c["tools"]) if RANK[t["needs"]] <= RANK[c["level"]] or c["service"] == "composio")[:6000])
+            lines.append(f"{head}: " + ", ".join(t["name"] for t in json.loads(c["tools"]) if RANK[t["needs"]] <= RANK[c["level"]] or c["service"] in ("composio", "google-tag-manager"))[:6000])
     return HELP + "\n" + "\n".join(lines) if lines else ""
 
 
@@ -642,7 +655,7 @@ def status():
     out = []
     for c in app.rows("SELECT * FROM connections ORDER BY id"):
         tools, kept = json.loads(c.pop("tools")), secret(c["id"])
-        out.append(c | {"count": len(tools), "oauth": "auth" in kept, "ready": SERVICES[c["service"]]["kind"] == "rest" or bool(tools)})
+        out.append(c | {"count": len(tools), "oauth": "auth" in kept, "ready": SERVICES[c["service"]]["kind"] in ("rest", "keys") or bool(tools)})
     show = ("name", "about", "steps", "fields", "kind", "warn")
     services = [{"id": k} | {f: v[f] for f in show if f in v} | {"group": v.get("group", "Khác"), "logo": v.get("logo", "")} for k, v in SERVICES.items()] + OTHERS
     services = [s | dict(zip(("group", "logo"), LOOK[s["id"]])) if s["id"] in LOOK else s for s in services]
@@ -672,7 +685,7 @@ def add(body):
     url = safe_url(fields.pop("url")) if "url" in fields else service.get("url", "")
     if "url_from" in service:
         url = safe_url(fields[service["url_from"][0]].rstrip("/") + service["url_from"][1])
-    if "command" in service:
+    if "command" in service and service["kind"] == "stdio":
         fields = {"command": service["command"], "set": service["set"] | {name: fields[key] for key, name in service["env"].items() if fields[key]}}
     with app.db() as con:
         id_ = con.execute("INSERT INTO connections(service,name,url,created) VALUES(?,?,?,?)",

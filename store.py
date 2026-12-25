@@ -37,10 +37,15 @@ GOOGLE = "Tèo có sẵn thẻ Google ở trang Ứng dụng, dùng thẻ đó."
 READY = "Tèo đã có sẵn dịch vụ này ở trang Ứng dụng."
 OWN_LOGIN = "Kết nối này cần kiểu đăng nhập riêng của Javis, Tèo chưa làm được."
 # Gói biết trước là không cài được, để khỏi mời bấm rồi mới báo.
+RISKY = "Cách đăng nhập quét mã QR của gói này dễ làm tài khoản bị khoá, nên Tèo không mang sang."
 NOT_HERE = {"javis.google-workspace": GOOGLE, "javis.google-tasks": GOOGLE, "javis.google-sheets": GOOGLE, "javis.gmail": GOOGLE, "javis.google-calendar": GOOGLE,
-            "javis.shopify": READY, "javis.meta-ads-graph": READY, "javis.composio": READY,
-            **dict.fromkeys(["javis.whatsapp", "javis.wechat", "javis.google-ads", "javis.google-analytics", "javis.google-tag-manager", "javis.google-keep", "javis.notebooklm",
-                             "javis.facebook-monitor", "javis.tts-dropship"], OWN_LOGIN)}
+            **dict.fromkeys(["javis.shopify", "javis.meta-ads-graph", "javis.composio", "javis.google-ads", "javis.google-analytics", "javis.notebooklm", "javis.google-tag-manager", "javis.zalo"], READY),
+            **dict.fromkeys(["javis.shopee-chat", "javis.tiktok-shop-chat"], "Tèo đã có sẵn kênh này: trang Chatbot, bấm Tạo chatbot rồi chọn kênh."),
+            "javis.whatsapp": RISKY + " WhatsApp chính thức có ở trang Kênh Admin.", "javis.wechat": RISKY,
+            "javis.google-keep": "Google không cho app khác vào Keep bằng cách an toàn. Gói này cần một mã mở được cả tài khoản Google của bạn, nên Tèo không mang sang.",
+            "javis.gate": "Gói này cần địa chỉ web công khai. Tèo có sẵn API và webhook ở trang Hệ thống."}
+# Gói có mã đã thử chạy được qua javis_run.py → các kết nối có sẵn của Tèo mà gói cần.
+RUNS_HERE = {"javis.pricing": [], "javis.facebook-monitor": [], "javis.crm": [], "javis.tts-dropship": [], "javis.cloudflare-deploy": ["cloudflare"]}
 
 
 # ---------- Danh mục ----------
@@ -83,7 +88,7 @@ def web(url):
 
 
 def why_not(p):
-    if p["kind"] in ("tool", "bundle"):
+    if p["kind"] in ("tool", "bundle") and p["id"] not in RUNS_HERE and p["id"] not in NOT_HERE:
         return "Gói này viết riêng cho lõi của Javis nên không chạy được trong Tèo."
     return NOT_HERE.get(p["id"], "")
 
@@ -161,7 +166,7 @@ def read_pack(raw, listed=None):
     about = about if isinstance(about, dict) else {}
     pack = {"id": listed["id"] if listed else "", "name": say(listed["name"] if listed else about.get("name")), "kind": listed["kind"] if listed else "skill",
             "version": str(listed["version"] if listed else about.get("version") or "1"), "license": str((listed or about).get("license") or ""),
-            "skills": [], "roles": [], "flows": [], "services": {}, "scripts": [], "notes": []}
+            "skills": [], "roles": [], "flows": [], "services": {}, "plugins": [], "scripts": [], "notes": []}
     homes = sorted((n[:-len("SKILL.md")] for n in data if n.startswith(root) and n.rsplit("/", 1)[-1] == "SKILL.md"), key=len)
     homes = [h for i, h in enumerate(homes) if not any(h.startswith(o) for o in homes[:i])]
     for h in sorted(homes):
@@ -185,24 +190,32 @@ def read_pack(raw, listed=None):
         elif re.fullmatch(re.escape(root) + r"connectors/[^/]+\.json", n):
             made = json.loads(data[n])
             try:
-                key, service = as_service(made)
+                key, service = as_service(made, pack["id"] in RUNS_HERE)
                 pack["services"][key] = service
             except ValueError as e:
                 pack["notes"].append(f"{say(made.get('name'))}: {e}")
-    if any(n.startswith((root + "plugins/", root + "channels/")) for n in data):
+    if pack["id"] in RUNS_HERE:
+        for n in sorted(data):
+            if found := re.fullmatch(re.escape(root) + r"plugins/([a-z0-9-]+)/plugin\.py", n):
+                home = n[:-len("plugin.py")]
+                meta = yaml.safe_load(data.get(home + "plugin.yaml", b"{}").decode("utf-8", "replace")) or {}
+                pack["plugins"].append({"slug": found[1], "name": str(meta.get("name") or found[1]), "description": str(meta.get("description") or pack["name"]).replace("Javis", "Tèo"),
+                                        "files": {m[len(home):]: v for m, v in data.items() if m.startswith(home)}})
+        pack["notes"].append("Cài xong, công cụ của gói vẫn TẮT. Vào trang Công cụ xem mã rồi bật.")
+    elif any(n.startswith((root + "plugins/", root + "channels/")) for n in data):
         pack["notes"].append("Phần công cụ viết cho lõi Javis được bỏ qua, Tèo không chạy nó.")
     if not listed:
         first = (pack["skills"] + pack["roles"] + pack["flows"] + [{"name": s["name"]} for s in pack["services"].values()] + [{"name": ""}])[0]["name"]
         pack["name"] = pack["name"] or first
         pack["id"] = "tep." + (jobs.slug(pack["name"]) or "goi")
         pack["kind"] = "skill" if pack["skills"] else "workflow" if pack["flows"] else "agent" if pack["roles"] else "connector"
-    if not (pack["skills"] or pack["roles"] or pack["flows"] or pack["services"]):
+    if not (pack["skills"] or pack["roles"] or pack["flows"] or pack["services"] or pack["plugins"]):
         raise ValueError("Gói này không có gì Tèo cài được. " + " ".join(pack["notes"]) if pack["notes"] else "Trong file không thấy kỹ năng (SKILL.md), trợ lý hay quy trình nào")
     return pack
 
 
-def as_service(c):
-    """Đổi khai báo kết nối của Javis sang thẻ dịch vụ của Tèo."""
+def as_service(c, with_code=False):
+    """Đổi khai báo kết nối của Javis sang thẻ dịch vụ của Tèo. with_code: gói tự gọi dịch vụ bằng mã, thẻ chỉ giữ khoá."""
     auth, shop = c.get("auth") or {}, c.get("transport")
     asked = [f for f in auth.get("fields") or [] if isinstance(f, dict)]
     steps = [[s["text"], s.get("link_label") or "Mở trang", s["link"]] if web(s.get("link")) else s["text"] for s in auth.get("steps") or [] if isinstance(s, dict) and s.get("text")]
@@ -215,7 +228,9 @@ def as_service(c):
     logo = logo if (app.ROOT / "static" / "logos" / logo).is_file() else ""
     service = {"name": say(c.get("name"))[:60], "group": say(c.get("category"))[:40] or "Khác", "logo": logo, "about": ours(say(c.get("description"))), "steps": steps, "warn": "Thẻ này cài từ Store, chưa được thử với tài khoản thật. Chỉ nối dịch vụ bạn tin.",
                "fields": [{"key": f["key"], "label": ours(say(f.get("label")) or f["key"]), "hint": ours(say(f.get("placeholder")))[:120], "optional": bool(f.get("optional")), "secret": not re.search(r"(_id|_url|email|retailer|agent)$", f["key"])} for f in asked]}
-    if shop == "stdio":
+    if with_code and shop == "http" and not c.get("url") and auth.get("type") == "apikey":
+        service |= {"kind": "keys", "warn": "Thẻ này giữ khoá cho công cụ của gói. Tèo không thử khoá lúc nối, hãy nhờ Tèo dùng thử một lần ngay sau đó."}
+    elif shop == "stdio":
         if auth.get("type") not in ("apikey", "none") or c.get("isolate_home") or any(not f.get("env") for f in asked):
             raise ValueError(OWN_LOGIN)
         words = [str(c["command"]), *map(str, c.get("args") or [])]
@@ -259,12 +274,12 @@ def as_service(c):
 
 def show(pack):
     """Những gì người dùng cần thấy trước khi bấm Cài."""
-    count = sum(len(pack[k]) for k in ("skills", "roles", "flows", "services"))
+    count = sum(len(pack[k]) for k in ("skills", "roles", "flows", "services", "plugins"))
     notes = pack["notes"] + ([f"Gói này thêm một lúc {count} mục. Nên cài từng gói lẻ để danh sách của bạn gọn hơn."] if count > 60 else [])
     old = app.one("SELECT version FROM packs WHERE id=?", pack["id"])
     return {k: pack[k] for k in ("id", "name", "kind", "version", "license")} | {
         "items": [[label, [i["name"] for i in (pack[k].values() if k == "services" else pack[k])]] for k, label in
-                  (("skills", "Kỹ năng"), ("roles", "Trợ lý"), ("flows", "Quy trình"), ("services", "Thẻ kết nối")) if pack[k]],
+                  (("skills", "Kỹ năng"), ("roles", "Trợ lý"), ("flows", "Quy trình"), ("services", "Thẻ kết nối"), ("plugins", "Công cụ có chạy mã")) if pack[k]],
         "scripts": pack["scripts"], "runs": [s["command"] for s in pack["services"].values() if s["kind"] == "stdio"], "notes": notes, "have": old["version"] if old else ""}
 
 
@@ -329,6 +344,18 @@ def install(id_):
                 steps = [{"role_id": who.get(s.get("agent")), "judge_id": who.get(s.get("verify_agent")), "task": str(s.get("task") or ""),
                           "check": "Đúng đầu bài, đủ ý, không bịa." if s.get("verify_agent") else ""} for s in f["steps"]]
                 put("flows", jobs.slug(f["name"]), {"name": f["name"], "description": f["description"], "steps": steps})
+            for p in pack["plugins"]:
+                place = app.power.plugin_dir() / p["slug"]
+                if place.exists() and not made.get("plugins", {}).get(p["slug"]):
+                    raise ValueError(f"Đã có công cụ tên {p['slug']} của bạn, xoá nó ở trang Công cụ rồi cài lại")
+                made.setdefault("plugins", {})[p["slug"]] = p["slug"]
+                shutil.rmtree(place, ignore_errors=True)
+                for name, raw in p["files"].items():
+                    path = files.safe_path(place, name)
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_bytes(raw)
+                (place / "plugin.json").write_text(json.dumps({"description": p["description"], "mode": "write", "pack": id_,
+                                                               "uses": RUNS_HERE[id_] + ["goi:" + k for k in pack["services"]]}, ensure_ascii=False, indent=1), encoding="utf-8")
         finally:  # hỏng giữa chừng vẫn nhớ đã tạo gì, để gỡ được
             with app.db() as con:
                 con.execute("INSERT OR REPLACE INTO packs(id,name,kind,version,source,made,services,created) VALUES(?,?,?,?,?,?,?,?)",
@@ -345,7 +372,12 @@ def uninstall(id_):
         used = [c["name"] for k in json.loads(row["services"]) for c in app.rows("SELECT name FROM connections WHERE service=?", "goi:" + k)]
         if used:
             raise ValueError(f"Đang có kết nối dùng gói này ({', '.join(used)}). Gỡ kết nối ở trang Ứng dụng trước")
-        for table, items in json.loads(row["made"]).items():
+        made = json.loads(row["made"])
+        for slug in made.pop("plugins", {}):
+            app.put_set("plugin:" + slug, "")
+            app.put_set("plugin-tools:" + slug, "")
+            shutil.rmtree(app.power.plugin_dir() / slug, ignore_errors=True)
+        for table, items in made.items():
             for item in items.values():
                 extra.trash(table, item)
         with app.db() as con:

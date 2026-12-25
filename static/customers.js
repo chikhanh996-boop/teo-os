@@ -2,12 +2,29 @@
 // Trang Chatbot: bot trả lời khách và hòm thư để người thật vào cuộc. Bố cục theo Javis OS: khung hai cột ở tab Hội thoại, thẻ bot ở tab Bot.
 // Dùng chung app.js, crew.js (check, nameOf, time), shell.js (icon, goPage), channels.js (GUIDE, LIGHT, CHAN_ICON, các hàm lk*).
 Object.assign(state, { botTab: "inbox", customer: null, botQuery: "", botNeed: false, botPick: "", botOpen: null });
-const KINDS = [["zalo", "Zalo Bot"], ["telegram", "Telegram"], ["messenger", "Messenger (Fanpage)"]];
+const KINDS = [["zalo", "Zalo Bot"], ["telegram", "Telegram"], ["messenger", "Messenger (Fanpage)"], ["shopee", "Shopee"], ["tiktokshop", "TikTok Shop"]];
 const PAGE_GUIDE = ["Mở developers.facebook.com bằng tài khoản quản trị Fanpage, vào Ứng dụng của tôi, bấm Tạo ứng dụng.",
   "Chọn trường hợp sử dụng Tương tác với khách hàng trên Messenger from Meta, rồi tạo xong ứng dụng.",
   "Trong phần cài đặt Messenger API, kết nối Fanpage của bạn và cấp đủ quyền pages_messaging, pages_manage_metadata, pages_read_engagement.",
   "Ở dòng Fanpage đó bấm Tạo mã. Chép mã bắt đầu bằng EAA, dán vào ô dưới.",
   "Lúc đầu có thể Meta chỉ cho bot thấy tin của người có vai trò trong ứng dụng. Muốn trả lời mọi khách, có thể phải chuyển ứng dụng sang Live và xin duyệt quyền."];
+// Shopee và TikTok Shop không có token để dán: bạn làm app trên sàn, đồng ý cho shop, rồi dán địa chỉ trang hiện ra.
+const MARKET = {
+  shopee: { app: "Partner ID", secret: "Partner Key", back: true, steps: ["Mở open.shopee.com, đăng ký tài khoản nhà phát triển và tạo một app loại Seller In-house System.",
+    "Xin Shopee mở quyền chat (SellerChat) cho app. Chưa có quyền này thì bot không đọc được tin.", "Trong app, đặt Redirect URL là một địa chỉ https bất kỳ của bạn, rồi điền đúng địa chỉ đó vào ô dưới.",
+    "Chép Partner ID và Partner Key vào ô dưới, bấm Mở trang đăng nhập shop, đăng nhập tài khoản chính của shop và bấm đồng ý.", "Trang hiện ra sau đó có thể báo lỗi, không sao. Chép nguyên thanh địa chỉ của nó, dán vào ô cuối trong vài phút."] },
+  tiktokshop: { app: "App Key", secret: "App Secret", service: true, steps: ["Mở partner.tiktokshop.com, đăng ký nhà phát triển và tạo một app Custom cho shop của bạn.",
+    "Trong phần quyền của app, xin nhóm quyền Customer Service và quyền đọc thông tin shop.", "Đặt Redirect URL là một địa chỉ https bất kỳ của bạn.",
+    "Chép App Key, App Secret, Service ID vào ô dưới, bấm Mở trang đăng nhập shop và bấm đồng ý.", "Trang hiện ra sau đó có thể báo lỗi, không sao. Chép nguyên thanh địa chỉ của nó, dán vào ô cuối trong vài phút."] },
+};
+function marketForm(channel) {
+  const m = MARKET[channel], box = (hint, secret) => el("input", { autocomplete: "off", placeholder: hint, type: secret ? "password" : "text" });
+  const f = { app: box("Dãy mã của app"), secret: box("Dán khoá vào đây", true), ...(m.service ? { service: box("Dãy số") } : {}), ...(m.back ? { back: box("https://...") } : {}), answer: box("https://...?code=...", true) };
+  const values = () => Object.fromEntries(Object.entries(f).map(([k, i]) => [k, i.value]));
+  const open = btn("Mở trang đăng nhập shop", async () => { const r = await post("bot", { link: true, channel, fields: values() }); window.open(r.url, "_blank", "noopener"); });
+  return { values, clear: () => { f.secret.value = f.answer.value = ""; }, node: el("div", {}, lkSteps(m.steps), el("div", { className: "grid" }, field(m.app, f.app), field(m.secret, f.secret), f.service && field("Service ID", f.service), f.back && field("Redirect URL trong app", f.back)),
+    el("div", { className: "row" }, open), field("Địa chỉ trang hiện ra sau khi đồng ý", f.answer)) };
+}
 const WHO = { customer: "Khách", ai: "Bot", you: "Bạn" };
 // Ai đang trả lời khách: [biểu tượng, chữ].
 const TALK_MODE = { ai: ["bot", "Bot trả lời"], human: ["user", "Bạn trả lời"], off: ["bell-off", "Đang bỏ qua"] };
@@ -75,9 +92,9 @@ function inboxTab(list) {
     const mode = options([["ai", "Bot trả lời"], ["human", "Mình trả lời, bot im"], ["off", "Bỏ qua khách này"]], c.mode);
     mode.ariaLabel = "Ai trả lời khách này";
     mode.onchange = async () => { await act("mode", { value: mode.value }); await redo(); };
-    const phone = el("input", { value: c.phone, type: "tel" }), email = el("input", { value: c.email, type: "email" }), note = el("textarea", { value: c.note, rows: 2 });
-    const panel = el("div", { className: "lk-info", hidden: !info }, el("div", { className: "grid" }, field("Điện thoại", phone), field("Email", email)), field("Ghi chú", note),
-      el("div", { className: "lk-acts" }, btn("Lưu", async () => { await act("info", { phone: phone.value, email: email.value, note: note.value }); toast("Đã lưu"); }, "go"), el("span", { className: "grow" }),
+    const phone = el("input", { value: c.phone, type: "tel" }), email = el("input", { value: c.email, type: "email" }), note = el("textarea", { value: c.note, rows: 2 }), tags = el("input", { value: c.tags, placeholder: "khách sỉ, hẹn gọi lại" });
+    const panel = el("div", { className: "lk-info", hidden: !info }, el("div", { className: "grid" }, field("Điện thoại", phone), field("Email", email)), field("Nhãn, cách nhau bằng dấu phẩy", tags), field("Ghi chú", note),
+      el("div", { className: "lk-acts" }, btn("Lưu", async () => { await act("info", { phone: phone.value, email: email.value, note: note.value, tags: tags.value }); toast("Đã lưu"); }, "go"), el("span", { className: "grow" }),
         btn([icon("trash-2"), "Xoá cuộc chat"], async () => { if (confirm("Xoá cuộc chat này khỏi Tèo? Không khôi phục được.")) { await act("delete"); state.customer = null; show("customers"); } }, "bad")));
     room.replaceChildren(
       el("div", { className: "lk-roomhead" },
@@ -144,17 +161,24 @@ async function botsTab(list) {
 
 function newBot() {
   const name = el("input", { required: true, placeholder: "Ví dụ: Lan, tư vấn viên" }), channel = options(KINDS, "zalo");
-  const token = el("input", { type: "password", autocomplete: "off", required: true, placeholder: "Dán token vào đây" }), steps = el("div");
+  const token = el("input", { type: "password", autocomplete: "off", required: true, placeholder: "Dán token vào đây" }), steps = el("div"), tokenRow = field("Token", token);
+  let market = null;
   const go = el("button", { className: "go" }, "Tạo bot");
-  (channel.onchange = () => steps.replaceChildren(lkSteps(GUIDE[channel.value] || PAGE_GUIDE)))();
+  (channel.onchange = () => {
+    market = MARKET[channel.value] ? marketForm(channel.value) : null;
+    tokenRow.hidden = !!market;
+    token.required = !market;
+    steps.replaceChildren(market ? market.node : lkSteps(GUIDE[channel.value] || PAGE_GUIDE));
+  })();
   const sheet = lkSheet([el("span", { className: "lk-ico" }, icon("bot", 18)), el("b", { className: "grow" }, "Tạo bot mới")], el("form", { className: "lk-form", onsubmit: async e => {
     e.preventDefault();
-    const r = await busy(go, "Đang kiểm tra...", () => post("bot", { name: name.value, channel: channel.value, token: token.value }));
+    const r = await busy(go, "Đang kiểm tra...", () => post("bot", { name: name.value, channel: channel.value, ...(market ? { fields: market.values() } : { token: token.value }) }));
     token.value = "";
+    market?.clear();
     state.botOpen = r.id;
     toast("Đã tạo, bot đang tắt. Điền thông tin và hỏi thử trước khi bật.");
     show("customers");
-  } }, el("div", { className: "grid" }, field("Tên bot", name), field("Kênh", channel)), steps, field("Token", token), el("div", { className: "lk-foot" }, btn("Huỷ", () => sheet.close()), go)));
+  } }, el("div", { className: "grid" }, field("Tên bot", name), field("Kênh", channel)), steps, tokenRow, el("div", { className: "lk-foot" }, btn("Huỷ", () => sheet.close()), go)));
 }
 
 function botCard(b, lists) {
@@ -166,7 +190,7 @@ function botCard(b, lists) {
     await busy(store, "Đang lưu...", () => save(Object.fromEntries(Object.entries(f).map(([k, i]) => [k, i.value]))));
     toast("Đã lưu, bot dùng ngay từ câu sau");
   } }, "Lưu");
-  const token = el("input", { type: "password", autocomplete: "off", placeholder: "Dán token mới", ariaLabel: "Token mới" });
+  const token = el("input", { type: "password", autocomplete: "off", placeholder: "Dán token mới", ariaLabel: "Token mới" }), relogin = MARKET[b.channel] && marketForm(b.channel);
 
   const talks = [], log = el("div", { className: "lk-try" }), ask = el("input", { placeholder: "Hỏi như một khách hàng", ariaLabel: "Câu hỏi thử" }), go = el("button", {}, "Hỏi thử");
   const line = (who, text) => { log.append(el("p", {}, el("b", {}, who + ": "), text)); };
@@ -199,7 +223,8 @@ function botCard(b, lists) {
       el("div", { className: "grid" }, field("Đóng vai trợ lý", f.role_id), field("Bộ não", f.brain), field("Model", f.model), field("Số câu tối đa mỗi ngày", f.max_day)),
       el("div", { className: "lk-foot" }, store),
       lkHead("Token và xoá bot"),
-      el("div", { className: "row" }, token, btn("Thay token", async () => { if (token.value) { await save({ token: token.value }); show("customers"); } })),
+      MARKET[b.channel] ? el("details", {}, el("summary", {}, "Đăng nhập lại shop"), relogin.node, el("div", { className: "row" }, btn("Lưu đăng nhập mới", async () => { await save({ fields: relogin.values() }); show("customers"); }, "go")))
+        : el("div", { className: "row" }, token, btn("Thay token", async () => { if (token.value) { await save({ token: token.value }); show("customers"); } })),
       el("div", { className: "lk-acts" }, el("span", { className: "grow" }),
         btn([icon("trash-2"), "Xoá bot"], async () => { if (confirm(`Xoá bot ${b.name} cùng toàn bộ cuộc chat với khách của nó? Không khôi phục được.`)) { await save({ delete: true }); show("customers"); } }, "bad"))]);
   const head = el("button", { type: "button", className: "lk-bot-main", ariaExpanded: String(!body.hidden), title: "Mở hoặc thu gọn phần sửa bot", onclick: () => {

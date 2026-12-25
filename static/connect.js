@@ -3,7 +3,7 @@
 // Dùng chung tiện ích trong app.js, check trong crew.js, icon trong shell.js, các hàm lk* trong channels.js.
 Object.assign(state, { appTab: "have" });
 const LEVEL_HELP = { read: "Chỉ xem, không đổi được gì.", draft: "Xem và tạo mới, ví dụ thư nháp hay trang mới. Không gửi, sửa, xoá.", full: "Gửi, sửa, xoá thật khi bạn nhờ, không hỏi lại." };
-const APP_KIND = { oauth: "Đăng nhập", key: "Dán key", rest: "Dán key", any: "Dán key", stdio: "Chạy trên máy" };
+const APP_KIND = { oauth: "Đăng nhập", key: "Dán key", rest: "Dán key", any: "Dán key", keys: "Dán key", stdio: "Chạy trên máy" };
 Object.assign(state, { appGroup: "", appFind: "" });
 // Logo có dấu chấm là file ảnh trong /logos, không thì là tên icon.
 const appIcon = (s, size) => s?.logo?.includes(".") ? el("span", { className: "lk-ico logo" }, el("img", { src: "/logos/" + s.logo, alt: "" })) : el("span", { className: "lk-ico" }, icon(s?.logo || "plug", size));

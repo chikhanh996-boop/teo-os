@@ -31,20 +31,21 @@ async function viewPower() {
 
 // ---------- Công cụ: quyền dùng máy có sẵn và plugin do bạn tạo ----------
 const TOOL_FILTERS = [["all", "Tất cả", "layout-grid", () => true], ["on", "Đang bật", "circle-check", i => i.on], ["off", "Đang tắt", "circle", i => !i.on],
-  ["mine", "Do bạn tạo", "user", i => i.plugin], ["built", "Có sẵn", "package", i => !i.plugin]];
+  ["mine", "Do bạn tạo", "user", i => i.plugin && !i.plugin.pack], ["shop", "Từ Store", "download", i => i.plugin?.pack], ["built", "Có sẵn", "package", i => !i.plugin]];
 function toolsPage(s, again) {
   const items = [...["run", "computer"].map(key => ({ key, name: SWITCH_TEXT[key][0], about: SWITCH_TEXT[key][1], on: s.switches[key], perm: ["p-full", "Toàn quyền"], note: "Tèo hỏi bạn trước mỗi lần dùng" })),
-    ...s.plugins.map(p => ({ key: "plugin:" + p.name, name: p.name, about: p.description, on: p.on, plugin: p, perm: p.mode === "read" ? ["p-read", "Chỉ đọc"] : ["p-write", "Ghi tệp"],
-      note: p.mode === "read" ? "Tèo dùng không hỏi lại" : "Tèo hỏi bạn mỗi lần dùng" }))];
+    ...s.plugins.map(p => ({ key: "plugin:" + p.name, name: p.name, about: p.description, on: p.on, plugin: p, perm: p.pack ? ["p-full", "Có chạy mã"] : p.mode === "read" ? ["p-read", "Chỉ đọc"] : ["p-write", "Ghi tệp"],
+      note: p.pack ? "Việc chỉ xem thì làm luôn, việc khác Tèo hỏi bạn" : p.mode === "read" ? "Tèo dùng không hỏi lại" : "Tèo hỏi bạn mỗi lần dùng" }))];
   const list = el("div"), title = el("h2"), side = el("nav", { className: "tl-side", ariaLabel: "Lọc công cụ" });
   const find = el("input", { type: "search", placeholder: "Tìm theo tên hoặc việc nó làm", ariaLabel: "Tìm công cụ", value: state.toolQ || "", oninput: () => { state.toolQ = find.value; draw(); } });
   const more = i => {
     const p = i.plugin;
     if (!p) return el("div", { className: "tl-more" }, el("p", {}, i.about), el("p", { className: "dim" }, "Mặc định tắt. Bật rồi thì Tèo vẫn phải hỏi bạn từng lần, và chỉ dùng được khi chat ngay trên máy này."));
-    return el("div", { className: "tl-more" }, el("p", { className: "dim" }, (p.mode === "read" ? "Khai là chỉ đọc hoặc tính toán. Tèo dùng không hỏi lại, kể cả trong việc nền." : "Có thay đổi dữ liệu. Tèo hỏi bạn mỗi lần dùng.")
-      + " Plugin chạy với quyền của bạn trên máy, nên chỉ bật khi hiểu và tin mã của nó."), el("pre", {}, p.code),
+    return el("div", { className: "tl-more" }, el("p", { className: "dim" }, (p.pack ? "Công cụ này do người khác viết và nằm trong một gói bạn cài từ Store. Việc khai là chỉ xem thì Tèo làm luôn, việc khác Tèo hỏi bạn trước." : p.mode === "read" ? "Khai là chỉ đọc hoặc tính toán. Tèo dùng không hỏi lại, kể cả trong việc nền." : "Có thay đổi dữ liệu. Tèo hỏi bạn mỗi lần dùng.")
+      + " Plugin chạy với quyền của bạn trên máy, nên chỉ bật khi hiểu và tin mã của nó."),
+    p.tools.length > 0 && el("ul", {}, p.tools.map(t => el("li", {}, el("b", {}, t.name), ": " + t.about.slice(0, 160)))), el("pre", {}, p.code),
     el("div", { className: "row" }, p.on ? btn("Tắt", () => post("plugin", { name: p.name, do: "off" }).then(again)) : btn("Tôi đã xem mã, bật", () => post("plugin", { name: p.name, do: "on", code: p.code }).then(again), "go"),
-      btn("Xoá", async () => { if (confirm(`Xoá plugin ${p.name}?`)) { await post("plugin", { name: p.name, do: "delete" }); again(); } }, "bad")));
+      p.pack ? el("span", { className: "dim" }, "Muốn xoá thì gỡ gói ở trang Store.") : btn("Xoá", async () => { if (confirm(`Xoá plugin ${p.name}?`)) { await post("plugin", { name: p.name, do: "delete" }); again(); } }, "bad")));
   };
   const row = i => {
     const box = el("input", { type: "checkbox", checked: i.on, ariaLabel: "Bật hoặc tắt " + i.name });
@@ -59,7 +60,7 @@ function toolsPage(s, again) {
     const open = state.toolOpen === i.key;
     return el("div", { className: "tl-item" + (i.on ? "" : " off") }, el("div", { className: "tl-row" },
       el("button", { type: "button", className: "tl-main", ariaExpanded: String(open), onclick: () => { state.toolOpen = open ? null : i.key; draw(); } }, el("span", { className: "tl-nm" }, i.name), el("span", { className: "tl-ds" }, i.about),
-        el("span", { className: "tl-meta" }, el("span", { className: i.perm[0] }, el("i", { className: "dot" }), i.perm[1]), i.plugin && sysPill("Của bạn", "mine"), i.note)),
+        el("span", { className: "tl-meta" }, el("span", { className: i.perm[0] }, el("i", { className: "dot" }), i.perm[1]), i.plugin && sysPill(i.plugin.pack ? "Từ Store" : "Của bạn", "mine"), i.note)),
       el("label", { className: "check" }, box)), open && more(i));
   };
   const add = setCard("Thêm công cụ", "Công cụ riêng là một plugin viết bằng Python. Bạn không cần biết lập trình: nói với Tèo trong chat việc bạn muốn, ví dụ \"tạo plugin tính tiền thuê nhà\". Plugin mới luôn tắt, bạn xem mã ở đây rồi mới bật.",

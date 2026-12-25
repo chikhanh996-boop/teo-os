@@ -2146,6 +2146,196 @@ class Shelf(unittest.TestCase):
             store.look(b"khong phai zip")
 
 
+class Mall(BaseHTTPRequestHandler):
+    """Shopee và TikTok Shop giả, dùng chung một máy chủ. Token cũ bị từ chối để thử việc gia hạn."""
+    said, sent, renewed, live = [], [], 0, "a1"
+
+    def log_message(self, *_):
+        pass
+
+    def any(self):
+        me, (path, _, query) = Mall, self.path.partition("?")
+        q = dict(parse_qsl(query))
+        raw = self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode()
+        body = json.loads(raw or "{}")
+        if path.startswith("/api/v2/auth/") or path.startswith("/api/v2/token/"):
+            if "refresh_token" in body or "refresh_token" in q:
+                me.renewed += 1
+                me.live = f"a{me.renewed + 1}"
+            new = {"access_token": me.live, "refresh_token": f"r{me.renewed + 1}"}
+            out = new | {"expire_in": 14400} if "/auth/" in path else {"code": 0, "data": new | {"access_token_expire_in": time.time() + 9e4}}
+        elif "sellerchat" in path or "/shop/" in path:
+            want = hmac.new(b"khoa", f"11{path}{q['timestamp']}{q['access_token']}55".encode(), hashlib.sha256).hexdigest()
+            if q["sign"] != want or q["access_token"] != me.live:
+                out = {"error": "error_auth", "message": "Invalid access_token"}
+            elif path.endswith("get_conversation_list"):
+                out = {"response": {"conversations": [{"conversation_id": "c1", "to_id": 77, "to_name": "Chị Hoa", "latest_message_id": str(len(me.said))}]}}
+            elif path.endswith("get_message"):
+                out = {"response": {"messages": [{"message_id": m["id"], "created_timestamp": m["at"], "from_shop_id": 55 if m["who"] != "BUYER" else 0, "message_type": "text",
+                                                  "content": {"text": m["text"]}, "source": m["who"]} for m in me.said]}}
+            else:
+                out = {"response": {}, "shop_name": "Shop thử"}
+                if path.endswith("send_message"):
+                    me.sent.append(body["content"]["text"])
+                    me.add("SHOP", body["content"]["text"])
+        else:
+            keys = "".join(f"{k}{q[k]}" for k in sorted(q) if k != "sign")
+            want = hmac.new(b"khoa", f"khoa{path}{keys}{raw}khoa".encode(), hashlib.sha256).hexdigest()
+            if q["sign"] != want or self.headers["x-tts-access-token"] != me.live:
+                out = {"code": 105002, "message": "Expired credentials"}
+            elif path.endswith("/shops"):
+                out = {"code": 0, "data": {"shops": [{"id": "55", "name": "Shop thử", "cipher": "mật"}]}}
+            elif self.command == "POST":
+                me.sent.append(json.loads(body["content"])["content"])
+                me.add("SHOP", me.sent[-1])
+                out = {"code": 0, "data": {}}
+            elif path.endswith("/messages"):
+                out = {"code": 0, "data": {"messages": [{"id": m["id"], "type": "TEXT", "content": json.dumps({"content": m["text"]}), "sender": {"role": m["who"]}, "create_time": m["at"]} for m in me.said[::-1]]}}
+            else:
+                out = {"code": 0, "data": {"conversations": [{"id": "77", "latest_message": {"id": str(len(me.said))}, "participants": [{"role": "BUYER", "nickname": "Chị Hoa"}]}]}}
+        raw = json.dumps(out).encode()
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+    do_GET = do_POST = any
+
+    @classmethod
+    def add(cls, who, text, ago=0):
+        cls.said.append({"id": f"m{len(cls.said)}", "who": who, "text": text, "at": int(time.time() + 1 - ago)})
+
+
+class Markets(unittest.TestCase):
+    """Chatbot trên Shopee và TikTok Shop."""
+    wait, brain, customer = Customers.wait, Customers.brain, Customers.customer
+
+    def setUp(self):
+        Customers.setUp(self)
+        self.mall = ThreadingHTTPServer(("127.0.0.1", 0), Mall)
+        threading.Thread(target=self.mall.serve_forever, daemon=True).start()
+        m, root = app.markets, f"http://127.0.0.1:{self.mall.server_port}"
+        self.kept = {k: getattr(m, k) for k in ("SHOPEE", "TIKTOK", "TIKTOK_LOGIN", "EVERY")}
+        m.SHOPEE = m.TIKTOK = m.TIKTOK_LOGIN = root
+        m.EVERY = 0.1
+        Mall.said, Mall.sent, Mall.renewed, Mall.live = [], [], 0, "a1"
+
+    def tearDown(self):
+        Customers.tearDown(self)
+        for k, v in self.kept.items():
+            setattr(app.markets, k, v)
+        self.mall.shutdown()
+        self.mall.server_close()
+
+    def round(self, channel):
+        fields = {"app": "11", "secret": "khoa", "service": "12345", "back": "https://vidu.vn", "answer": "https://vidu.vn/?code=abc&shop_id=55"}
+        self.brain("Còn hàng chị ơi")
+        with self.assertRaises(ValueError):
+            customers.handle("bot", {"name": "Lan", "channel": channel, "fields": fields | {"answer": "https://vidu.vn"}})
+        self.assertIn("sign=" if channel == "shopee" else "service_id=12345", customers.handle("bot", {"link": True, "channel": channel, "fields": fields})["url"])
+        id_ = customers.handle("bot", {"name": "Lan", "channel": channel, "fields": fields})["id"]
+        with self.assertRaises(ValueError):  # một shop chỉ một bot trả lời
+            customers.handle("bot", {"name": "Hai", "channel": channel, "fields": fields})
+        Mall.add("BUYER", "tin cũ", ago=9000)
+        customers.handle("bot", {"id": id_, "active": True})
+        Mall.add("BUYER", "Còn áo không?")
+        self.wait(lambda: Mall.sent)
+        self.assertEqual((Mall.sent, self.customer()["name"], len(self.asked)), (["Còn hàng chị ơi"], "Chị Hoa", 1))
+        Mall.live = "đã đổi"  # phiên hết hạn giữa chừng: tự gia hạn, cất khoá mới
+        Mall.add("BUYER", "Giá sao?")
+        self.wait(lambda: len(Mall.sent) == 2)
+        self.assertEqual((Mall.renewed, json.loads(app.load_secret(f"bot:{id_}"))["refresh"]), (1, "r2"))
+        time.sleep(0.5)
+        self.assertEqual(self.customer()["mode"], "ai")  # tin của chính bot không bị tưởng là nhân viên
+        Mall.add("SHOP", "Để mình tư vấn")
+        self.wait(lambda: self.customer()["mode"] == "human")
+
+    def test_shopee(self):
+        self.round("shopee")
+
+    def test_tiktok(self):
+        self.round("tiktokshop")
+
+
+class ToolPacks(unittest.TestCase):
+    """Gói có mã viết cho Javis, chạy qua javis_run.py."""
+    CODE = """import httpx, os
+from pathlib import Path
+import mcp_store
+async def xem(args, ctx):
+    return "Javis thấy " + str(args.get("x")) + " khoá " + ",".join(mcp_store.connection_secrets(c["id"])["k"] for c in mcp_store.list_connections())
+def ghi(args, ctx):
+    return "đã ghi"
+def register(ctx):
+    ctx.register_tool(name="thu_xem", description="xem thử", schema={"type": "object"}, handler=xem, min_mode="readonly")
+    ctx.register_tool(name="thu_ghi", description="ghi thử", schema={"type": "object"}, handler=ghi, min_mode="full")
+"""
+    drive = Power.drive
+
+    def look(self, trusted=True):
+        out = io.BytesIO()
+        with zipfile.ZipFile(out, "w") as z:
+            z.writestr("javis-pack.yaml", "id: goi.thu\nname: Gói mã\nversion: 1.0.0\n")
+            z.writestr("plugins/ma-thu/plugin.py", self.CODE)
+            z.writestr("plugins/ma-thu/plugin.yaml", "name: ma-thu\ndescription: Thử\n")
+            z.writestr("skills/thu/SKILL.md", "---\nname: Thử mã\ndescription: x\n---\nx")
+            z.writestr("connectors/a.json", json.dumps({"id": "noi-thu", "name": "Nối", "transport": "http", "url": "", "auth": {"type": "apikey", "fields": [{"key": "k", "label": "Khoá"}]}}))
+        return store.look(out.getvalue(), {"id": "goi.thu", "name": "Gói mã", "kind": "tool", "version": "1", "license": "MIT"} if trusted else None)
+
+    def test_round(self):
+        store.RUNS_HERE["goi.thu"] = []
+        try:
+            seen = self.look(trusted=False)  # tệp .zip tự xưng tên gói tin cậy: không được cài mã
+            self.assertNotIn("Công cụ có chạy mã", [k for k, _ in seen["items"]])
+            store.install(self.look()["id"])
+            use = lambda tool, **k: self.drive({"op": "plugin", "name": tool, "args": {"x": 1}, **k}, {"local": True}, "yes")
+            p, = [p for p in power.plugins() if p["name"] == "ma-thu"]
+            self.assertEqual((p["on"], p["pack"], p["uses"]), (False, "goi.thu", ["goi:noi-thu"]))
+            power.handle("plugin", {"name": "ma-thu", "do": "on", "code": p["code"]})
+            self.assertIn("thu_ghi", power.hint(True))
+            id_ = connect.add({"service": "goi:noi-thu", "name": "Nhà", "fields": {"k": "bimat"}})["id"]
+            said, cards = use("thu_xem")
+            self.assertEqual((said, cards), ("Tèo thấy 1 khoá bimat", []))
+            connect.handle("connection", {"id": id_, "action": "level", "value": "read"})
+            said, cards = use("thu_ghi")  # việc cần toàn quyền mà kết nối chỉ được đọc
+            self.assertIn("đang ở mức", said)
+            self.assertEqual(cards, [])
+            connect.handle("connection", {"id": id_, "action": "level", "value": "full"})
+            said, cards = use("thu_ghi")
+            self.assertEqual((said, len(cards)), ("đã ghi", 1))
+            with self.assertRaises(ValueError):
+                power.handle("plugin", {"name": "ma-thu", "do": "delete"})
+            place = power.plugin_dir() / "ma-thu"
+            (place / "them.py").write_text("x=1", encoding="utf-8")
+            self.assertFalse(next(p for p in power.plugins() if p["name"] == "ma-thu")["on"])  # thêm file lạ thì tự tắt
+            connect.delete(id_)
+            store.uninstall("goi.thu")
+            self.assertFalse(place.exists())
+        finally:
+            store.RUNS_HERE.pop("goi.thu")
+
+    def test_tag_manager(self):
+        got = []
+        real = connect.Program.__init__
+
+        def start(self, fields):
+            got.append(fields)
+            raise ValueError("chương trình giả")
+        connect.Program.__init__ = start
+        try:
+            with app.db() as con:
+                conn = con.execute("INSERT INTO connections(service,name,url,created) VALUES('google-tag-manager','GTM','','')").lastrowid
+            app.save_secret(f"conn:{conn}", json.dumps({"fields": {"client_id": "i", "client_secret": "s"}, "token": {"access": "a", "refresh": "r", "until": 0}}))
+            row = connect.get_conn(conn)
+            self.assertEqual(connect.level_of_call(row, {"name": "gtm_tag", "needs": "full"}, {"action": "list"}), "read")
+            self.assertEqual(connect.level_of_call(row, {"name": "gtm_tag", "needs": "full"}, {"action": "remove"}), "full")
+            with self.assertRaises(ValueError):
+                connect.rpc(row, "", "tools/list", {})
+            self.assertEqual(got[0]["set"], {"GOOGLE_CLIENT_ID": "i", "GOOGLE_CLIENT_SECRET": "s", "GOOGLE_REFRESH_TOKEN": "r"})
+        finally:
+            connect.Program.__init__ = real
+            connect.delete(conn)
+
+
 if __name__ == "__main__":
     print("Thư mục tạm:", Path(TMP.name))
     unittest.main()

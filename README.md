@@ -36,6 +36,8 @@ Gọi thoại và đọc thành tiếng bằng máy cần card NVIDIA và hai b�
 - `connect.py`: kết nối dịch vụ ngoài (Google, Notion, Shopify...), đăng nhập OAuth và chặn theo mức quyền. `services.py`: danh mục dịch vụ, muốn thêm dịch vụ thì sửa ở đây.
 - `channels_more.py`: kênh Lark, Discord, Slack, WhatsApp, dùng chung cách ghép người và lệnh nhanh với `channels.py`.
 - `store.py`: trang Store, tải gói từ kho công khai của Javis, kiểm tra rồi mới cài. Kỹ năng và trợ lý chỉ là chữ, không tự chạy.
+- `javis_run.py`: chạy phần mã của vài gói Store trong một tiến trình riêng. Mã luôn tắt tới khi bạn xem và bật.
+- `markets.py`: chatbot trả lời khách trên Shopee và TikTok Shop.
 - `customers.py`: chatbot trả lời khách qua Zalo Bot, Telegram, Messenger và hòm thư khách. Bot khách không có quyền gì trong app, chỉ biết phần bạn viết và thư mục tài liệu của nó.
 - `knowledge.py`: kho ghi chú, wiki tự viết, đồ thị, tự học, đồng bộ GitHub. `reader.py`: đọc PDF và Excel trong tiến trình riêng.
 - `media.py`: xem ảnh, vẽ ảnh, nghe, đọc thành tiếng. `voice.py`: chạy model giọng nói trong môi trường Python riêng có sẵn trên máy (`~/.venvs/whisper` để nghe, `~/local thoại/.venv` để đọc). Xoá hai thư mục đó thì Tèo mất tai, mất giọng trên máy. Nghỉ 10 phút thì tự tắt để trả card đồ hoạ.

@@ -2,6 +2,7 @@
 
 - Bố cục giao diện dựa theo Javis OS và hình nền trong `static/art/`: Copyright (c) 2026 Nguyễn Minh Quý (blogminhquy), giấy phép MIT, nguyên văn ở `static/art/LICENSE-javis-os.txt`. https://github.com/blogminhquy/javis-os
 - Cách nối Lark, Discord, Slack, WhatsApp trong `channels_more.py`, danh sách dịch vụ trong `services.py` và logo trong `static/logos/` dựa theo Javis OS, cùng giấy phép MIT ở trên. Logo và tên dịch vụ là nhãn hiệu của chủ sở hữu, chỉ dùng để nhận biết.
+- `markets.py` tham khảo cách ký và đường dẫn API từ gói javis.shopee-chat và javis.tiktok-shop-chat (MIT, Copyright (c) 2026 Nguyễn Minh Quý).
 - Gói tải từ trang Store không nằm trong Tèo OS, mỗi gói có tác giả và giấy phép riêng, ghi trong gói.
 - Phông chữ Be Vietnam Pro trong `static/fonts/`: SIL Open Font License, nguyên văn ở `static/fonts/OFL.txt`.
 - Thư viện trong `lib/`: pypdf (BSD), openpyxl, et_xmlfile và PyYAML (MIT), giấy phép nằm trong từng thư mục `*.dist-info`.

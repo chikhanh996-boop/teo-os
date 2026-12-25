@@ -31,7 +31,7 @@ CREATE TABLE IF NOT EXISTS talks(id INTEGER PRIMARY KEY AUTOINCREMENT, customer_
   who TEXT NOT NULL, text TEXT NOT NULL, mid TEXT, created TEXT NOT NULL, UNIQUE(customer_id,mid));
 """
 GRAPH = "https://graph.facebook.com/v26.0"
-NAMES = {"telegram": "Telegram", "zalo": "Zalo Bot", "messenger": "Messenger"}
+NAMES = {"telegram": "Telegram", "zalo": "Zalo Bot", "messenger": "Messenger", "shopee": "Shopee", "tiktokshop": "TikTok Shop"}
 LOCAL_ONLY = {"bot"}  # token, tài liệu và luật của bot chỉ đổi được khi ngồi trước máy tính
 MODES = {"ai", "human", "off"}
 GATHER = 4  # giây chờ khách nhắn nốt rồi mới trả lời một lần
@@ -365,7 +365,7 @@ def restart(id_):
             old.off.set()
         token = app.load_secret(f"bot:{id_}")
         if row and row["active"] and token:
-            bots[id_] = (Messenger if row["channel"] == "messenger" else CustomerBot)(row, token)
+            bots[id_] = {"messenger": Messenger, **app.markets.KINDS}.get(row["channel"], CustomerBot)(row, token)
 
 
 def start():
@@ -397,8 +397,8 @@ def status():
 def people(q="", bot=""):
     like = f"%{q}%"
     return app.rows("SELECT c.*, b.name AS bot, b.channel, (SELECT text FROM talks WHERE customer_id=c.id ORDER BY id DESC LIMIT 1) AS preview FROM customers c JOIN bots b ON b.id=c.bot_id "
-                    "WHERE (?='' OR c.bot_id=?) AND (?='' OR c.name LIKE ? OR c.phone LIKE ? OR c.email LIKE ? OR c.note LIKE ? OR EXISTS(SELECT 1 FROM talks WHERE customer_id=c.id AND text LIKE ?)) "
-                    "ORDER BY c.waiting='', c.last DESC LIMIT 100", bot, bot, q, *[like] * 5)
+                    "WHERE (?='' OR c.bot_id=?) AND (?='' OR c.name LIKE ? OR c.phone LIKE ? OR c.email LIKE ? OR c.note LIKE ? OR c.tags LIKE ? OR EXISTS(SELECT 1 FROM talks WHERE customer_id=c.id AND text LIKE ?)) "
+                    "ORDER BY c.waiting='', c.last DESC LIMIT 100", bot, bot, q, *[like] * 6)
 
 
 def save_bot(body):
@@ -427,7 +427,9 @@ def save_bot(body):
         path.mkdir(parents=True, exist_ok=True)
         v["docs"] = path.relative_to(app.folder().resolve()).as_posix()
     token = str(body.get("token") or "").strip()
-    if token:
+    if channel in app.markets.KINDS:
+        token = app.markets.token(channel, body["fields"], id_) if "fields" in body else ""
+    elif token:
         check_token(channel, token, id_)
     if not old:
         if not token:
@@ -478,7 +480,7 @@ def handle(name, body):
                 con.execute("DELETE FROM settings WHERE key=?", (f"bot:{int(body['id'])}",))
             restart(int(body["id"]))
             return {"ok": True}
-        return save_bot(body)
+        return app.markets.link(body) if body.get("link") and body["channel"] in app.markets.KINDS else save_bot(body)
     if name == "bot-try":
         bot = app.one("SELECT * FROM bots WHERE id=?", int(body["id"]))
         text, reason = think(bot, [{"who": "customer" if t["who"] == "customer" else "ai", "text": str(t["text"])[:4000]} for t in body["talks"][-30:]])
@@ -516,7 +518,7 @@ def handle(name, body):
             con.execute("UPDATE customers SET waiting='' WHERE id=?", (c["id"],))
     elif action == "info":
         with app.db() as con:
-            con.execute("UPDATE customers SET phone=?, email=?, note=? WHERE id=?", (*[str(body[k]).strip()[:2000] for k in ("phone", "email", "note")], c["id"]))
+            con.execute("UPDATE customers SET phone=?, email=?, note=?, tags=? WHERE id=?", (*[str(body.get(k, c[k])).strip()[:2000] for k in ("phone", "email", "note", "tags")], c["id"]))
     elif action == "teach":
         t = app.one("SELECT * FROM talks WHERE id=? AND customer_id=? AND who='you'", int(body["talk"]), c["id"])
         asked = t and app.one("SELECT text FROM talks WHERE customer_id=? AND who='customer' AND id<? ORDER BY id DESC LIMIT 1", c["id"], t["id"])

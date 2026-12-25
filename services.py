@@ -134,6 +134,16 @@ SERVICES = {
         "about": "Lượt truy cập, nguồn khách, chiến dịch, sự kiện, chuyển đổi và báo cáo thời gian thực của trang web. Chỉ xem.",
         "steps": [SERVICE_ACCOUNT[0], "Bật cả hai: Google Analytics Data API và Google Analytics Admin API.", "Trong Google Analytics, thêm email của service account vào quyền truy cập property với vai trò Người xem.", SERVICE_ACCOUNT[1]],
         "fields": [JSON_FILE, {"key": "project", "label": "Project ID trên Google Cloud", "hint": "ten-du-an-123456"}], "warn": RUNS + "Cần uv."},
+    "google-tag-manager": {
+        "name": "Google Tag Manager", "icon": "", "kind": "oauth", "command": "npx -y google-tag-manager-mcp-server@latest", "login_env": ["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "GOOGLE_REFRESH_TOKEN"],
+        "about": "Xem, thêm, sửa thẻ, trình kích hoạt, biến và xuất bản container Google Tag Manager của trang web.",
+        "authorize_url": "https://accounts.google.com/o/oauth2/v2/auth", "token_url": "https://oauth2.googleapis.com/token", "extra": {"access_type": "offline", "prompt": "consent"},
+        "scope": " ".join(["openid", "email"] + [GOOGLE + "tagmanager." + s for s in ("readonly", "edit.containers", "edit.containerversions", "delete.containers", "publish")]),
+        "steps": [["Đã làm thẻ Google rồi thì dùng lại đúng dự án, Client ID và Client Secret đó. Bật Tag Manager API trong dự án.", "Bật Tag Manager API", "https://console.cloud.google.com/apis/library/tagmanager.googleapis.com"],
+                  "Chưa có thì làm theo các bước tạo OAuth client ở thẻ Google, loại Ứng dụng web.", "Địa chỉ quay về phải có trong client: {redirect}",
+                  "Bấm Kết nối, đăng nhập đúng tài khoản có quyền trong Tag Manager và tick hết các ô."],
+        "fields": [{"key": "client_id", "label": "OAuth Client ID", "hint": "xxxx.apps.googleusercontent.com", "secret": False}, {"key": "client_secret", "label": "OAuth Client Secret", "hint": "GOCSPX-..."}],
+        "warn": RUNS + "Cần Node.js 20 trở lên."},
     "google-ads": {
         "name": "Google Ads", "icon": "", "kind": "stdio", "command": "uvx google-ads-mcp@latest", "set": {}, "env": {"file": "GOOGLE_APPLICATION_CREDENTIALS", "developer": "GOOGLE_ADS_DEVELOPER_TOKEN", "manager": "GOOGLE_ADS_LOGIN_CUSTOMER_ID"},
         "about": "Chiến dịch, chi phí, chuyển đổi, từ khoá Google Ads qua chương trình chính thức của Google.",
@@ -169,7 +179,7 @@ OTHERS = [
 LOOK = {
     "google": ("Văn phòng", "google-workspace.svg"), "gmail": ("Văn phòng", "gmail.webp"), "google-calendar": ("Văn phòng", "google-calendar.png"), "google-sheets": ("Văn phòng", "google-sheets.png"),
     "google-tasks": ("Văn phòng", "list-todo"), "google-keep": ("Văn phòng", "notebook"), "notebooklm": ("Văn phòng", "notebook"), "asana": ("Văn phòng", "asana.svg"), "notion": ("Văn phòng", "notebook"),
-    "canva": ("Marketing", "palette"), "substack": ("Marketing", "substack.svg"), "maps": ("Marketing", "map-pin"), "analytics": ("Marketing", "chart-column"), "search-console": ("Marketing", "search"),
+    "canva": ("Marketing", "palette"), "substack": ("Marketing", "substack.svg"), "maps": ("Marketing", "map-pin"), "analytics": ("Marketing", "chart-column"), "google-tag-manager": ("Marketing", "tag"), "search-console": ("Marketing", "search"),
     "composio": ("Kho ứng dụng", "puzzle"), "cloudflare": ("Lập trình", "cloudflare.jpg"), "cloudflare-web": ("Lập trình", "cloudflare.jpg"), "program": ("Lập trình", "terminal"),
     "zalo": ("Nhắn tin", "zalo.png"), "botcake": ("Nhắn tin", "botcake.png"), "fanpage": ("Nhắn tin", "meta.png"),
     "shopify": ("Bán hàng", "shopify.svg"), "pancake": ("Bán hàng", "pancake-pos.png"),

@@ -29,6 +29,7 @@ from pathlib import Path
 import channels
 import channels_more
 import connect
+import markets
 import customers
 import extra
 import files
@@ -40,7 +41,7 @@ import power
 import store
 from files import fold
 
-store.app = channels_more.app = extra.app = power.app = power.browser.app = jobs.app = gate.app = media.app = channels.app = connect.app = customers.app = knowledge.app = sys.modules[__name__]
+store.app = markets.app = channels_more.app = extra.app = power.app = power.browser.app = jobs.app = gate.app = media.app = channels.app = connect.app = customers.app = knowledge.app = sys.modules[__name__]
 
 ROOT = Path(__file__).resolve().parent
 DATA = Path(os.environ.get("TEO_DATA") or ROOT / "data")
@@ -78,6 +79,7 @@ NEW_COLUMNS = {
     "tasks": {"run_by": "TEXT DEFAULT ''", "chat_id": "INTEGER REFERENCES chats ON DELETE SET NULL"},
     "chats": {"person_id": "INTEGER REFERENCES people ON DELETE SET NULL", **extra.CHAT_COLUMNS},
     "memories": {"vault_id": "INTEGER"},
+    "customers": {"tags": "TEXT DEFAULT ''"},
 }
 
 # Bảng và cột mà giao diện được đọc, ghi. Tên cột trong câu SQL chỉ lấy từ đây.

@@ -34,6 +34,7 @@ LOCAL_ONLY = {"power", "approve", "plugin", "term", "token", "restore", "backups
 OPS = ("search_web", "run", "browser", "computer", "plugin")
 SWITCHES = {"run": "chạy lệnh", "browser": "trình duyệt", "computer": "điều khiển máy"}
 PENDING = {}  # thẻ đang chờ người dùng bấm
+PACK_LOCKS = {}  # tên gói → khoá, mỗi gói chạy một lượt
 WAIT = 300
 # Các nút đáng hỏi lại dù người dùng đã cho phép cả lượt.
 HEAVY = re.compile(r"\b(xoa|gui|dang (bai|ky)|mua|dat hang|thanh toan|chuyen (tien|khoan)|xac nhan|dong y|delete|remove|send|post|publish|submit|buy|pay|order|checkout|confirm|accept|agree|transfer)\b")
@@ -48,7 +49,13 @@ def hint(local):
     lines = []
     if app.claude_bin():
         lines.append("- search_web: query (tìm trên mạng, trả về tóm tắt và link; các link đó sau đấy dùng fetch đọc được). Trả lời thì ghi nguồn")
-    tools = [p for p in plugins() if p["on"] and (local or p["mode"] == "read")]
+    on = [p for p in plugins() if p["on"]]
+    for p in on:
+        if mine := [t for t in p["tools"] if local or t["needs"] == "read"]:
+            full = sum(len(t["about"]) + len(json.dumps(t["schema"], ensure_ascii=False)) for t in mine) < 3000
+            lines.append(f"- plugin: name, args. Công cụ của gói {p['name']} ({p['description'][:200]})" + (":" if full else ". Lần đầu dùng công cụ nào thì gọi với help: true để xem args:") + "\n" + "\n".join(
+                f"  - {t['name']}: {t['about']} args: {json.dumps(t['schema'].get('properties', {}), ensure_ascii=False)}" if full else f"  - {t['name']}: {t['about'][:140]}" for t in mine))
+    tools = [p for p in on if not p["pack"] and (local or p["mode"] == "read")]
     if tools:
         lines.append("- plugin: name, args. Plugin đang bật:\n" + "\n".join(f"  - {p['name']}: {p['description']} args: {json.dumps(p['args'], ensure_ascii=False)}" for p in tools))
     if local:
@@ -117,6 +124,15 @@ def process(args, within, stdin=b"", cwd=None, keep=60_000):
         size = out.seek(0, 2)
         out.seek(max(0, size - keep))
         return p.wait(), ("(quá giờ nên đã tắt)\n" if late else "") + out.read().decode("utf-8", "replace")
+
+
+def finish(steps):
+    """Chạy hết một chuỗi việc khi không có ai chờ từng bước, trả về kết quả cuối."""
+    while True:
+        try:
+            next(steps)
+        except StopIteration as e:
+            return e.value
 
 
 def kill(p):
@@ -235,7 +251,10 @@ def plugin_dir():
 
 
 def digest(place):
-    return hashlib.sha256(b"\0".join((place / n).read_bytes() for n in ("plugin.json", "plugin.py"))).hexdigest()
+    names = ["plugin.json", "plugin.py"]
+    if "pack" in json.loads((place / "plugin.json").read_bytes()):  # gói Store: đổi file nào đi kèm cũng tự tắt
+        names = sorted(p.relative_to(place).as_posix() for p in place.rglob("*") if p.is_file())
+    return hashlib.sha256(b"\0".join((place / n).read_bytes() for n in names)).hexdigest()
 
 
 def plugins():
@@ -244,8 +263,10 @@ def plugins():
         with contextlib.suppress(OSError, ValueError, KeyError):
             m = json.loads((place / "plugin.json").read_text(encoding="utf-8"))
             # Bật là bật đúng bản mã người dùng đã xem: sửa file thì tự tắt.
+            on = app.get_set("plugin:" + place.name) == digest(place)
             found.append({"name": place.name, "description": str(m["description"]), "args": m.get("args") or {}, "mode": "read" if m.get("mode") == "read" else "write",
-                          "code": (place / "plugin.py").read_text(encoding="utf-8"), "on": app.get_set("plugin:" + place.name) == digest(place)})
+                          "code": (place / "plugin.py").read_text(encoding="utf-8"), "on": on, "pack": m.get("pack", ""), "uses": m.get("uses") or [],
+                          "tools": json.loads(app.get_set("plugin-tools:" + place.name) or "[]") if on and "pack" in m else []})
     return found
 
 
@@ -268,8 +289,68 @@ def add_plugin(a, ctx):
     return f"Đã tạo plugin {name} (đang TẮT, vào trang Công cụ xem mã rồi bấm Bật)"
 
 
+def pack_run(p, order, within):
+    """Chạy một gói Store qua javis_run.py. Trả về kết quả gói đưa ra."""
+    mark = secrets.token_hex(16)
+    order |= {"mark": mark, "place": str(plugin_dir() / p["name"]), "slug": p["name"], "folder": str(app.folder()), "data": str(app.DATA / "plugin-data" / p["name"]),
+              "db": str(app.DATA / "teo.db") if p["pack"] == "javis.crm" else ""}
+    code, out = yield from process([python(), "-B", "-X", "utf8", str(app.ROOT / "javis_run.py")], within, json.dumps(order).encode(), cwd=app.folder(), keep=400_000)
+    _, found, said = out.rpartition(mark)
+    if not found:
+        raise ValueError(f"gói hỏng (mã {code}): {out[-1500:]}")
+    said = json.loads(said)
+    for id_, fields in said["patch"].items():  # khoá vừa gia hạn, không giữ lại là lần sau mất đăng nhập
+        old = app.connect.secret(id_).get("fields", {})
+        if int(id_) in [c["id"] for c in order.get("conns", [])]:
+            app.connect.keep(int(id_), fields=old | {k: str(v) for k, v in fields.items() if k in old})
+    if "error" in said:
+        raise ValueError("gói báo lỗi: " + said["error"])
+    return said
+
+
+def pack_conns(p, needs):
+    """Các kết nối gói này được dùng, theo đúng mức quyền đã chọn ở trang Ứng dụng."""
+    if not p["uses"]:
+        return []
+    have = [c for c in app.rows("SELECT * FROM connections WHERE active=1 ORDER BY id") if c["service"] in p["uses"]]
+    rank, names = app.connect.RANK, {"read": "readonly", "draft": "safe", "full": "full"}
+    fit = [c for c in have if rank[needs] <= rank[c["level"]]]
+    if have and not fit:
+        raise ValueError(f"kết nối {have[0]['name']} đang ở mức {app.connect.LEVELS[have[0]['level']]}, việc này cần mức {app.connect.LEVELS[needs]}. Người dùng tự đổi ở trang Ứng dụng")
+    out = []
+    for i, c in enumerate(fit):
+        fields = app.connect.secret(c["id"]).get("fields", {})
+        out.append({"id": c["id"], "connector_id": c["service"].removeprefix("goi:"), "enabled": True, "is_default": i == 0, "label": c["name"], "slug": str(c["id"]),
+                    "perm": names[c["level"]], "secrets": {"api_token": fields.get("key", "")} if c["service"] == "cloudflare" else fields})
+    return out
+
+
+def use_pack(p, tool, a, ctx):
+    label = f"🧰 {tool['name']}"
+    if a.get("help"):
+        return label + " · xem cách dùng", f"{tool['about']}\nargs: {json.dumps(tool['schema'], ensure_ascii=False)}"
+    args = a.get("args") or {}
+    if not isinstance(args, dict):
+        raise ValueError("args phải là một đối tượng")
+    conns = pack_conns(p, tool["needs"])
+    if tool["needs"] != "read":
+        yield from permit(ctx, f"Tèo muốn dùng {tool['name']} (gói {p['name']})", f"{tool['about'][:600]}\n\n{json.dumps(args, ensure_ascii=False, indent=1)}")
+    lock = PACK_LOCKS.setdefault(p["name"], threading.Lock())
+    while not lock.acquire(timeout=0.5):  # chạy lần lượt: hai lượt cùng lúc có thể gia hạn khoá hai lần hoặc tạo trùng đơn
+        yield {"wait": 1}
+    try:
+        said = yield from pack_run(p, {"do": "call", "tool": tool["name"], "args": args, "conns": conns}, 900)
+    finally:
+        lock.release()
+    return label, said["text"][:40_000] or "(không có kết quả)"
+
+
 def use_plugin(a, urls, ctx):
-    p = next((p for p in plugins() if p["name"] == a["name"]), None)
+    for p in plugins():
+        for tool in p["tools"]:
+            if tool["name"] == a["name"]:
+                return (yield from use_pack(p, tool, a, ctx))
+    p = next((p for p in plugins() if p["name"] == a["name"] and not p["pack"]), None)
     if not p or not p["on"]:
         raise ValueError("không có plugin này hoặc nó đang tắt")
     args = json.dumps(a.get("args") or {}, ensure_ascii=False)
@@ -430,9 +511,15 @@ def handle(name, body):
         if body["do"] == "on":
             if body.get("code") != p["code"]:
                 raise ValueError("Mã plugin vừa đổi, tải lại trang rồi xem lại")
-            app.put_set("plugin:" + p["name"], digest(plugin_dir() / p["name"]))
+            seen = digest(plugin_dir() / p["name"])
+            if p["pack"]:
+                said = finish(pack_run(p, {"do": "tools", "conns": []}, 60))
+                app.put_set("plugin-tools:" + p["name"], json.dumps(said["tools"], ensure_ascii=False))
+            app.put_set("plugin:" + p["name"], seen)
         else:
             app.put_set("plugin:" + p["name"], "")
+            if body["do"] == "delete" and p["pack"]:
+                raise ValueError("Công cụ này thuộc một gói Store, gỡ gói ở trang Store")
             if body["do"] == "delete":
                 shutil.rmtree(plugin_dir() / p["name"])
     elif name == "term":
