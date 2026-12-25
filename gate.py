@@ -137,11 +137,11 @@ def describe(name, body):
     if name == "settings":
         return ("Đổi API key" if body["key"] else "Xoá API key", app.BRAINS[body["brain"]]["name"]) if "key" in body else ("Đổi địa chỉ bộ não tự thêm", body["url"]) if "url" in body else None
     if name == "channel":
-        return ("Đổi token kênh" if "token" in body else on("kênh nhắn tin", body.get("on"))), body.get("channel")
+        return ("Đổi token kênh" if "token" in body or "fields" in body else on("kênh nhắn tin", body.get("on"))), body.get("channel")
     simple = {"password": "Đặt mật khẩu", "twofa-confirm": "Bật mã 2 lớp", "twofa-off": "Tắt mã 2 lớp", "logout": "Đăng xuất một thiết bị", "remote": on("link điện thoại", body.get("on")),
               "power": on("mục nâng cao", body.get("on")), "plugin": {"on": "Bật plugin", "delete": "Xoá plugin"}.get(body.get("do"), "Tắt plugin"),
-              "token": "Xoá mã API hoặc webhook" if body.get("delete") else "Tạo mã API hoặc webhook", "restore": "Hoàn tác dữ liệu", "connect": "Thêm kết nối", "github": "Đổi kết nối GitHub", "folder": "Đổi thư mục làm việc"}
-    detail = {"power": "key", "plugin": "name", "token": "name", "restore": "name", "connect": "service", "folder": "path"}.get(name)
+              "token": "Xoá mã API hoặc webhook" if body.get("delete") else "Tạo mã API hoặc webhook", "restore": "Hoàn tác dữ liệu", "connect": "Thêm kết nối", "github": "Đổi kết nối GitHub", "store-install": "Cài gói từ Store", "store-remove": "Gỡ gói Store", "folder": "Đổi thư mục làm việc"}
+    detail = {"power": "key", "plugin": "name", "token": "name", "restore": "name", "connect": "service", "store-install": "id", "store-remove": "id", "folder": "path"}.get(name)
     return (simple[name], body.get(detail, "") if detail else "") if name in simple else None
 
 

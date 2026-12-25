@@ -23,7 +23,7 @@ import urllib.request
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 
-from services import SERVICES
+from services import LOOK, OTHERS, SERVICES
 
 app = None  # app.py gán vào lúc chạy
 SCHEMA = """
@@ -170,6 +170,9 @@ def headers_for(conn, renew=False):
         return {"x-consumer-api-key": fields["key"]}
     if fields.get("header"):
         return {fields["header"]: fields.get("value", "")}
+    if "header" in SERVICES[conn["service"]]:  # thẻ cài từ Store, dạng "Authorization: Bearer {api_key}"
+        head, value = SERVICES[conn["service"]]["header"].split(":", 1)
+        return {head.strip(): re.sub(r"\{(\w+)\}", lambda m: fields.get(m[1], ""), value.strip())}
     token = kept.get("token")
     if not token:
         return {}
@@ -232,7 +235,7 @@ def discover(conn):
     service = SERVICES[conn["service"]]
     fields = secret(conn["id"]).get("fields", {})
     if "authorize_url" in service:
-        return {k: service[k] for k in ("authorize_url", "token_url", "scope")} | {"extra": service.get("extra", {}), "client": {"id": fields["client_id"], "secret": fields["client_secret"]}}
+        return {k: service[k] for k in ("authorize_url", "token_url", "scope")} | {"extra": service.get("extra", {}), "resource": service.get("resource"), "client": {"id": fields["client_id"], "secret": fields["client_secret"]}}
     code, head, _ = send(conn["url"], {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": init_params()}, {"Accept": "application/json, text/event-stream"}, 1)
     link = re.search(r'resource_metadata="?([^",\s]+)', head.get("WWW-Authenticate") or "")
     about = {}
@@ -338,7 +341,7 @@ class Program:
             raise ValueError(f"máy chưa cài chương trình {words[0] if words else ''}")
         more = dict(part.strip().split("=", 1) for part in fields.get("env", "").split(";") if "=" in part)
         self.lock, self.lines, self.said, self.ready = threading.Lock(), queue.Queue(), deque(maxlen=20), False
-        self.p = subprocess.Popen([exe, *words[1:]], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env={**os.environ, **more},
+        self.p = subprocess.Popen([exe, *words[1:]], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env={**os.environ, **more, **fields.get("set", {})},
                                   encoding="utf-8", errors="replace", creationflags=app.NO_WINDOW)
         threading.Thread(target=self.pump, args=(self.p.stdout, self.lines.put), daemon=True).start()
         threading.Thread(target=self.pump, args=(self.p.stderr, self.said.append), daemon=True).start()
@@ -448,7 +451,8 @@ def load_tools(conn):
     """Hỏi dịch vụ có những công cụ gì. Cũng là phép thử khoá còn dùng được không."""
     service = SERVICES[conn["service"]]
     if service["kind"] == "rest":
-        rest_get(conn, service["test"], {})
+        if service["test"]:
+            rest_get(conn, service["test"], {})
         set_row(conn["id"], note="")
         return
 
@@ -467,8 +471,12 @@ def load_tools(conn):
         tools = sum(pool.map(ask, servers(conn).items()), [])
     if service.get("stateless"):  # danh sách của Google ai cũng xem được, phải gọi thử mới biết đăng nhập đúng chưa
         headers_for(conn)
-        if not secret(conn["id"]).get("token"):
+        if service["kind"] == "oauth" and not secret(conn["id"]).get("token"):
             raise NeedLogin("chưa đăng nhập")
+    if "try" in service:
+        said = rpc(conn, service["url"], "tools/call", {"name": service["try"][0], "arguments": service["try"][1]})
+        if said.get("isError"):
+            raise ValueError("khoá chưa dùng được: " + as_text(said)[:300])
     set_row(conn["id"], tools=json.dumps(tools, ensure_ascii=False), note="")
 
 
@@ -488,16 +496,20 @@ def rest_get(conn, path, params):
     if bad := {str(k).lower() for k in params} & {"method", "_method", "batch", "access_token", "api_key", "appsecret_proof"}:
         raise ValueError(f"không được dùng tham số {', '.join(bad)}")
     params = {k: v if isinstance(v, str) else json.dumps(v) for k, v in params.items()}
-    base = service["base"].format(**{k: fields.get(k, "") for k in service.get("in_url", {})})
-    head, kept = {"Accept": "application/json"}, [v for k, v in fields.items() if k not in service.get("in_url", {})]
-    if service["key"] == "shopify":
+    base = conn["url"].rstrip("/") if "base" not in service else service["base"].format(**{k: fields.get(k, "") for k in service.get("in_url", {})})
+    head, kept = {"Accept": "application/json"}, [v for k, v in fields.items() if k not in service.get("in_url", {}) and k not in ("style", "notes")]
+    way = service["key"]
+    if fields.get("style"):  # thẻ API tuỳ chỉnh: "X-API-Key: {key}" hoặc "?api_key={key}"
+        way = fields["style"].replace("{key}", "")
+        way = way.rstrip("= ") if way.startswith("?") else re.sub(r":\s*", ": ", way, count=1)
+    if way == "shopify":
         token = shopify_token(conn, fields)
         kept.append(token)
         head["X-Shopify-Access-Token"] = token
-    elif service["key"].startswith("?"):
-        params[service["key"][1:]] = fields["key"]
+    elif way.startswith("?"):
+        params[way[1:]] = fields["key"]
     else:
-        name, _, before = service["key"].partition(": ")
+        name, _, before = way.partition(": ")
         head[name] = before + fields["key"]
     code, _, data = send(f"{base}{path}?{urllib.parse.urlencode(params)}", None, head)
     text = data if isinstance(data, str) else json.dumps(data, ensure_ascii=False)
@@ -539,7 +551,7 @@ def hint():
         if c["note"]:
             lines.append(f"{head}: ĐANG LỖI, {c['note']}")
         elif service["kind"] == "rest":
-            lines.append(f"{head}, API: {service['how']}")
+            lines.append(f"{head}, API: {service['how']} {secret(c['id'])['fields'].get('notes', '')}".rstrip())
         else:
             lines.append(f"{head}: " + ", ".join(t["name"] for t in json.loads(c["tools"]) if RANK[t["needs"]] <= RANK[c["level"]] or c["service"] == "composio")[:6000])
     return HELP + "\n" + "\n".join(lines) if lines else ""
@@ -631,8 +643,10 @@ def status():
     for c in app.rows("SELECT * FROM connections ORDER BY id"):
         tools, kept = json.loads(c.pop("tools")), secret(c["id"])
         out.append(c | {"count": len(tools), "oauth": "auth" in kept, "ready": SERVICES[c["service"]]["kind"] == "rest" or bool(tools)})
-    show = ("name", "icon", "about", "steps", "fields", "kind", "warn")
-    return {"levels": LEVELS, "redirect": redirect_uri(), "connections": out, "services": [{"id": k} | {f: v[f] for f in show if f in v} for k, v in SERVICES.items()]}
+    show = ("name", "about", "steps", "fields", "kind", "warn")
+    services = [{"id": k} | {f: v[f] for f in show if f in v} | {"group": v.get("group", "Khác"), "logo": v.get("logo", "")} for k, v in SERVICES.items()] + OTHERS
+    services = [s | dict(zip(("group", "logo"), LOOK[s["id"]])) if s["id"] in LOOK else s for s in services]
+    return {"levels": LEVELS, "redirect": redirect_uri(), "connections": out, "services": services}
 
 
 def clean(service, fields):
@@ -641,6 +655,8 @@ def clean(service, fields):
         value = str(fields.get(f["key"]) or "").strip()
         if not value and not f.get("optional"):
             raise ValueError(f"chưa điền {f['label']}")
+        if f["key"] == "style" and value and not re.fullmatch(r"\?[\w.-]+=\{key\}|[\w-]+:\s*(?:[\w-]+ )?\{key\}", value):
+            raise ValueError("Cách gửi khoá phải có dạng X-API-Key: {key} hoặc ?api_key={key}")
         out[f["key"]] = value
     for key, pattern in service.get("in_url", {}).items():
         found = re.fullmatch(pattern, out[key].lower())
@@ -654,6 +670,10 @@ def add(body):
     service = SERVICES[body["service"]]
     fields = clean(service, body.get("fields") or {})
     url = safe_url(fields.pop("url")) if "url" in fields else service.get("url", "")
+    if "url_from" in service:
+        url = safe_url(fields[service["url_from"][0]].rstrip("/") + service["url_from"][1])
+    if "command" in service:
+        fields = {"command": service["command"], "set": service["set"] | {name: fields[key] for key, name in service["env"].items() if fields[key]}}
     with app.db() as con:
         id_ = con.execute("INSERT INTO connections(service,name,url,created) VALUES(?,?,?,?)",
                           (body["service"], str(body.get("name") or "").strip()[:60] or service["name"], url, app.now())).lastrowid

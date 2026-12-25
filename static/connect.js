@@ -3,10 +3,10 @@
 // Dùng chung tiện ích trong app.js, check trong crew.js, icon trong shell.js, các hàm lk* trong channels.js.
 Object.assign(state, { appTab: "have" });
 const LEVEL_HELP = { read: "Chỉ xem, không đổi được gì.", draft: "Xem và tạo mới, ví dụ thư nháp hay trang mới. Không gửi, sửa, xoá.", full: "Gửi, sửa, xoá thật khi bạn nhờ, không hỏi lại." };
-const APP_ICON = { google: "mail", notion: "notebook", canva: "palette", composio: "puzzle", shopify: "package", pancake: "layers", meta: "chart-column", tiktok: "trending-up", other: "plug", program: "terminal" };
-// Nhóm trong tab Kết nối sẵn có, chia theo cách nối của dịch vụ (kind do máy chủ trả về).
-const APP_GROUPS = [["Ứng dụng làm việc", ["oauth", "key"]], ["Bán hàng và quảng cáo, chỉ xem số liệu", ["rest"]], ["Tự nối máy chủ MCP", ["any", "stdio"]]];
-const appIcon = (id, size) => el("span", { className: "lk-ico" }, icon(APP_ICON[id] || "plug", size));
+const APP_KIND = { oauth: "Đăng nhập", key: "Dán key", rest: "Dán key", any: "Dán key", stdio: "Chạy trên máy" };
+Object.assign(state, { appGroup: "", appFind: "" });
+// Logo có dấu chấm là file ảnh trong /logos, không thì là tên icon.
+const appIcon = (s, size) => s?.logo?.includes(".") ? el("span", { className: "lk-ico logo" }, el("img", { src: "/logos/" + s.logo, alt: "" })) : el("span", { className: "lk-ico" }, icon(s?.logo || "plug", size));
 
 async function viewConnect() {
   const data = await get("connections");
@@ -14,7 +14,7 @@ async function viewConnect() {
   const again = () => viewConnect();
   const more = () => { state.appTab = "more"; return again(); };
   const pill = (id, text) => el("button", { type: "button", className: state.appTab === id ? "on" : "", ariaPressed: String(state.appTab === id), onclick: () => { state.appTab = id; again(); } }, text);
-  main.replaceChildren(el("div", { className: "lk-pills" }, pill("have", "Đã kết nối"), pill("more", "Kết nối sẵn có")),
+  main.replaceChildren(el("div", { className: "lk-pills" }, pill("have", "Đã kết nối"), pill("more", "Kết nối sẵn có"), btn([icon("package"), "Tèo Store"], () => { Object.assign(state, { shelf: "connector", shelfGroup: "" }); return goPage("store"); })),
     ...(state.appTab === "more" ? appsMore(data, again) : appsHave(data, again, more)));
 }
 
@@ -30,18 +30,34 @@ function appsHave(data, again, more) {
       : el("p", { className: "dim" }, "Kết nối chỉ thêm và đổi được khi ngồi trước máy tính.")];
 }
 
-// Tab Kết nối sẵn có: lưới thẻ dịch vụ, bấm thẻ mở hướng dẫn và ô nhập.
+// Tab Kết nối sẵn có: ô tìm, nhóm, lưới thẻ. Thẻ kết nối trong Store chưa cài cũng hiện ở đây.
 function appsMore(data, again) {
-  const count = id => data.connections.filter(c => c.service === id).length;
-  const card = s => el("div", { className: "lk-app", onclick: LOCAL ? () => serviceSheet(s, data, again) : null },
-    el("div", { className: "lk-top" }, appIcon(s.id, 18), el("div", { className: "lk-name grow" }, s.name), count(s.id) > 0 && lkPill("ok", "Đã nối " + count(s.id))),
-    el("div", { className: "lk-desc" }, s.about),
-    LOCAL && btn("Kết nối", null, "lk-soft"));
-  return [el("p", { className: "lk-intro" }, LOCAL ? "Bấm một thẻ để xem cách nối. Mỗi dịch vụ nối được nhiều tài khoản, kết nối mới luôn ở mức Chỉ đọc." : "Kết nối chỉ thêm và đổi được khi ngồi trước máy tính."),
-    ...APP_GROUPS.flatMap(([name, kinds]) => {
-      const list = data.services.filter(s => kinds.includes(s.kind));
-      return list.length ? [lkHead(name), el("div", { className: "lk-grid" }, list.map(card))] : [];
-    })];
+  if (!viewStore.data) get("store").then(d => { viewStore.data = d; if (state.view === "connect" && state.appTab === "more" && !main.querySelector("dialog")) drawGrid(); }).catch(() => {});
+  const known = new Set(data.services.map(s => flat(s.name)));
+  const grid = el("div", { className: "lk-grid" }), chips = el("div", { className: "lk-pills" });
+  const find = el("input", { type: "search", value: state.appFind, placeholder: "Tìm dịch vụ...", ariaLabel: "Tìm dịch vụ", oninput: () => { state.appFind = find.value; drawGrid(); } });
+  const card = s => {
+    const n = data.connections.filter(c => c.service === s.id).length;
+    // same: dùng chung kết nối của dịch vụ khác. page: làm ở trang khác. no: chưa nối được, kèm lý do.
+    const real = s.same ? data.services.find(x => x.id === s.same) : s;
+    const open = s.pack ? null : s.page ? () => goPage(s.page, 1) : s.no || !LOCAL ? null : () => serviceSheet(real, data, again);
+    const site = (real.steps || []).find(t => Array.isArray(t));
+    return el("div", { className: "lk-app" + (open ? "" : " still"), onclick: open },
+      el("div", { className: "lk-top" }, s.pack ? packIcon(s.pack) : appIcon(s, 18), el("div", { className: "lk-name grow" }, s.name),
+        n > 0 ? lkPill("ok", "Đã nối " + n) : s.pack ? lkPill("", "Store") : s.id === "zalo" ? lkPill("", "Quét QR") : real.kind && lkPill("", APP_KIND[real.kind])),
+      el("div", { className: "lk-desc" }, s.about, s.no && el("p", {}, s.no)),
+      el("div", { className: "lk-more" }, s.pack ? LOCAL && openPack(s.pack.id, "Cài thẻ", "lk-soft", again) : open && btn(s.page ? "Mở trang Chatbot" : "Kết nối", null, "lk-soft"),
+        site && el("a", { href: site[2], target: "_blank", rel: "noopener", onclick: e => e.stopPropagation() }, "Trang dịch vụ", icon("external-link", 13))));
+  };
+  const drawGrid = () => {
+    const shop = (viewStore.data?.packs || []).filter(p => p.kind === "connector" && !p.no && !p.have && !known.has(flat(p.name))).map(p => ({ id: p.id, name: p.name, about: p.about, group: p.group, pack: p }));
+    const all = [...data.services, ...shop], groups = ["", ...new Set(all.map(s => s.group))].sort((a, b) => (a === "Khác") - (b === "Khác"));
+    chips.replaceChildren(...groups.map(g => el("button", { type: "button", className: g === state.appGroup ? "on" : "", ariaPressed: String(g === state.appGroup), onclick: () => { state.appGroup = g; drawGrid(); } }, g || "Tất cả")));
+    const list = all.filter(s => (!state.appGroup || s.group === state.appGroup) && flat(s.name + " " + s.about).includes(flat(state.appFind.trim())));
+    grid.replaceChildren(...(list.length ? list.map(card) : [lkBlank("search", "Không thấy dịch vụ nào", "Thử từ khác, hoặc dùng thẻ API riêng, MCP để tự nối.")]));
+  };
+  drawGrid();
+  return [lkHead("Kết nối sẵn có"), !LOCAL && el("p", { className: "lk-intro" }, "Kết nối chỉ thêm và đổi được khi ngồi trước máy tính."), el("div", { className: "lk-sift" }, find, chips), grid].filter(Boolean);
 }
 
 function openLogin(url, card, again) {
@@ -51,7 +67,7 @@ function openLogin(url, card, again) {
 }
 
 function connectionCard(c, data, again) {
-  const service = data.services.find(s => s.id === c.service), rest = service.kind === "rest", level = rest ? "read" : c.level;
+  const service = data.services.find(s => s.id === c.service) || { name: c.service, kind: "" }, rest = service.kind === "rest", level = rest ? "read" : c.level;
   const act = (action, value) => post("connection", { id: c.id, action, value });
   const setLevel = async value => {
     if (value === c.level) return;
@@ -67,7 +83,7 @@ function connectionCard(c, data, again) {
   power.title = c.active ? "Tắt kết nối này" : "Bật kết nối này";
   const [kind, text] = c.note ? ["bad", "Chưa dùng được"] : c.active ? ["ok", "Đang bật"] : ["off", "Đang tắt"];
   const card = el("div", { className: "card lk-conn" + (c.active ? "" : " off") },
-    el("div", { className: "lk-top" }, appIcon(c.service, 20),
+    el("div", { className: "lk-top" }, appIcon(service, 20),
       el("div", { className: "grow" }, el("div", { className: "lk-name" }, c.name, c.name !== service.name && el("span", { className: "tag" }, service.name)),
         el("div", { className: "lk-stat" }, lkDot(kind), text + (c.count ? ` · ${c.count} công cụ` : ""))),
       LOCAL && power),
@@ -104,7 +120,7 @@ function serviceSheet(s, data, again) {
     inputs.map(([f, i]) => field(f.label, i)), field("Đặt tên (khi có nhiều tài khoản)", name),
     s.warn && el("p", { className: "lk-risk" }, icon("triangle-alert", 15), el("span", {}, s.warn)),
     el("div", { className: "lk-foot" }, btn("Huỷ", () => sheet.close()), go));
-  const sheet = lkSheet([appIcon(s.id, 18), el("b", { className: "grow" }, s.name)], form);
+  const sheet = lkSheet([appIcon(s, 18), el("b", { className: "grow" }, s.name)], form);
   // Đóng giữa chừng lúc đang chờ đăng nhập: vẽ lại để thấy kết nối vừa tạo.
   sheet.addEventListener("close", () => made && again());
 }

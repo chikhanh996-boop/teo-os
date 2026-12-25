@@ -1,5 +1,7 @@
 """Chạy: python test_teo.py   (dùng thư mục dữ liệu tạm, không đụng dữ liệu thật)"""
 import base64
+import hashlib
+import hmac
 import http.client
 import io
 import json
@@ -23,6 +25,7 @@ os.environ.update(TEO_DATA=TMP.name, TEO_PORT="7811" if "Extra" in sys.argv else
 import app  # noqa: E402
 from PIL import Image  # noqa: E402
 import channels  # noqa: E402
+import channels_more  # noqa: E402
 import connect  # noqa: E402
 import customers  # noqa: E402
 import files  # noqa: E402
@@ -31,6 +34,7 @@ import jobs  # noqa: E402
 import knowledge  # noqa: E402
 import media  # noqa: E402
 import power  # noqa: E402
+import store  # noqa: E402
 
 (app.DATA / "files").mkdir()
 # Dựng bảng kiểu bản đầu rồi nâng cấp, y như máy đang có dữ liệu cũ.
@@ -1848,6 +1852,7 @@ class Look(unittest.TestCase):
 
     def test_security_log(self):
         self.req("POST", "/api/power", {"key": "run", "on": False})
+        time.sleep(0.3)  # nhật ký ghi ngay sau khi trả lời
         rows = json.loads(self.req("GET", "/api/security")[1])
         rows = rows if isinstance(rows, list) else next(iter(rows.values()))
         self.assertEqual((rows[0]["what"], rows[0]["place"]), ("Tắt mục nâng cao", "máy tính này"))
@@ -1873,6 +1878,272 @@ class Look(unittest.TestCase):
         got = json.loads(self.req("GET", "/api/machine")[1])
         self.assertGreater(got["ram"]["total"], got["ram"]["free"])
         self.assertTrue(got["disks"])
+
+class Wire:
+    """Máy chủ giả cho Discord, Slack, Lark, WhatsApp: vừa HTTP vừa WebSocket."""
+
+    def __init__(self):
+        wire = self
+        self.calls, self.push, self.got = [], queue.Queue(), []
+
+        class H(BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def answer(self):
+                raw = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                path = self.path
+                if self.headers.get("Upgrade") == "websocket":
+                    return self.socket()
+                wire.calls.append((self.command, path, raw, dict(self.headers)))
+                home, ws = f"http://127.0.0.1:{self.server.server_port}", f"ws://127.0.0.1:{self.server.server_port}"
+                out = next((v for k, v in {
+                    "/users/@me": {"username": "teo"}, "/gateway/bot": {"url": ws + "/d"}, "/channels/": {"id": "1"},
+                    "/auth.test": {"ok": True, "user": "teo", "team": "Nha"}, "/apps.connections.open": {"ok": True, "url": ws + "/s?t=1"},
+                    "/users.info": {"ok": True, "user": {"real_name": "Lan"}}, "/chat.postMessage": {"ok": True},
+                    "/open-apis/auth/": {"code": 0, "tenant_access_token": "T", "expire": 7200}, "/open-apis/bot/": {"code": 0, "bot": {"app_name": "teo"}},
+                    "/callback/ws/": {"code": 0, "data": {"URL": ws + "/l?service_id=7", "ClientConfig": {"PingInterval": 5}}}, "/open-apis/im/": {"code": 0, "data": {}},
+                    "/99": {"verified_name": "Tèo", "display_phone_number": "+84 1"}}.items() if path.startswith(k)), {})
+                if "Bad" in (self.headers.get("Authorization") or ""):
+                    self.send_response(401)
+                else:
+                    self.send_response(200)
+                self.end_headers()
+                self.wfile.write(json.dumps(out).encode())
+            do_GET = do_POST = answer
+
+            def socket(self):
+                key = self.headers["Sec-WebSocket-Key"] + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+                self.wfile.write(b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: "
+                                 + base64.b64encode(hashlib.sha1(key.encode()).digest()) + b"\r\n\r\n")
+                threading.Thread(target=self.hear, daemon=True).start()
+                while (item := wire.push.get()) is not None:
+                    try:
+                        self.wfile.write(item)
+                    except OSError:
+                        return
+                self.close_connection = True
+
+            def hear(self):
+                try:
+                    while True:
+                        a, b = self.rfile.read(2)
+                        n = b & 127
+                        n = int.from_bytes(self.rfile.read(2), "big") if n == 126 else n
+                        mask, data = self.rfile.read(4), self.rfile.read(n)
+                        wire.got.append((a & 15, bytes(c ^ mask[i % 4] for i, c in enumerate(data))))
+                except (ValueError, OSError):
+                    pass
+        self.web = ThreadingHTTPServer(("127.0.0.1", 0), H)
+        self.web.daemon_threads = True
+        self.url = f"http://127.0.0.1:{self.web.server_port}"
+        threading.Thread(target=self.web.serve_forever, daemon=True).start()
+
+    def frame(self, data, op=1, last=True):
+        data = data if isinstance(data, bytes) else json.dumps(data).encode()
+        n = len(data)
+        self.push.put(bytes([(128 if last else 0) | op]) + (bytes([n]) if n < 126 else b"\x7e" + n.to_bytes(2, "big")) + data)
+
+
+class MoreChannels(unittest.TestCase):
+    def setUp(self):
+        self.wire, self.real_ask = Wire(), app.ask
+        self.saved = {c: channels.CHANNELS[c]["url"] for c in ("discord", "slack", "lark", "whatsapp")}
+        for c in self.saved:
+            channels.CHANNELS[c]["url"] = self.wire.url
+        app.ask = fake("Chào & <b>")
+
+    def tearDown(self):
+        app.ask = self.real_ask
+        for c, url in self.saved.items():
+            channels.handle("channel", {"channel": c, "token": "", "on": False})
+            channels.CHANNELS[c]["url"] = url
+        self.wire.push.put(None)
+        self.wire.web.shutdown()
+        self.wire.web.server_close()
+        app.put_set("show_tools", "")
+        with app.db() as con:
+            con.execute("DELETE FROM people")
+
+    def wait(self, ok):
+        end = time.time() + 10
+        while not ok():
+            self.assertLess(time.time(), end, (self.wire.calls[-6:], self.wire.got[-4:], [c for c in channels.status() if c["on"]]))
+            time.sleep(0.02)
+
+    def on(self, c, **fields):
+        channels.handle("channel", {"channel": c, "fields": fields, "on": True})
+
+    def talk(self, c, say, path, want):
+        """Người lạ nhắn: nhận mã. Được cho phép rồi nhắn lại: nhận câu trả lời."""
+        sent = lambda: [json.loads(raw) for m, p, raw, h in self.wire.calls if m == "POST" and p.startswith(path) and raw.startswith(b"{")]
+        say("m1", "xin chào")
+        self.wait(lambda: any("Mã ghép nối" in json.dumps(b, ensure_ascii=False) for b in sent()))
+        p = app.one("SELECT * FROM people WHERE channel=?", c)
+        self.assertFalse(p["allowed"])
+        channels.handle("person", {"id": p["id"], "allow": True})
+        say("m2", "xin chào")
+        self.wait(lambda: any(want(b) for b in sent()))
+        return p
+
+    def test_discord(self):
+        with self.assertRaises(ValueError):
+            self.on("discord", token="Bad")
+        self.on("discord", token="abc")
+        self.wire.frame({"op": 10, "d": {"heartbeat_interval": 60000}})
+        self.wait(lambda: any(json.loads(d)["op"] == 2 for op, d in self.wire.got if op == 1))
+        self.wire.frame({"op": 0, "s": 1, "t": "READY", "d": {"session_id": "S", "resume_gateway_url": "ws://127.0.0.1"}})
+        self.wait(lambda: next(c for c in channels.status() if c["id"] == "discord")["state"] == "on")
+
+        def say(id_, text, **more):
+            whole = json.dumps({"op": 0, "s": 2, "t": "MESSAGE_CREATE", "d": {"id": id_, "type": 0, "channel_id": "77", "content": text, "author": {"id": "5", "global_name": "Lan"}, **more}}).encode()
+            self.wire.frame(whole[:40], 1, False)  # một tin chia hai khung, chen ping ở giữa
+            self.wire.frame(b"hi", 9)
+            self.wire.frame(whole[40:], 0)
+        say("g", "trong nhóm", guild_id="9")
+        p = self.talk("discord", say, "/channels/77/messages", lambda b: b["content"] == "Chào & <b>" and b["allowed_mentions"] == {"parse": []})
+        self.assertEqual((p["user"], p["name"]), ("77", "Lan"))
+        self.assertIn((10, b"hi"), self.wire.got)
+        self.assertEqual(len(app.rows("SELECT * FROM people WHERE channel='discord'")), 1)
+        say("m3", "!status")
+        self.wait(lambda: any("Tèo đang chạy" in json.loads(raw).get("content", "") for m, q, raw, h in self.wire.calls if raw.startswith(b"{")))
+
+    def test_slack(self):
+        with self.assertRaises(ValueError):
+            self.on("slack", bot="xapp-1", app="xoxb-1")
+        self.on("slack", bot="xoxb-1", app="xapp-1")
+        self.wire.frame({"type": "hello"})
+
+        def say(id_, text):
+            self.wire.frame({"envelope_id": "E" + id_, "type": "events_api", "payload": {"event": {"type": "message", "channel_type": "im", "channel": "D1", "user": "U1", "ts": f"{time.time():.4f}", "text": text}}})
+        self.talk("slack", say, "/chat.postMessage", lambda b: b["text"] == "Chào &amp; &lt;b&gt;" and b["channel"] == "D1")
+        self.assertIn((1, b'{"envelope_id": "Em1"}'), self.wire.got)
+        got = channels.bots["slack"].read({"type": "message", "channel_type": "im", "user": "U1", "channel": "D1", "ts": "9.1", "text": "xem <https://a.vn|trang> &amp; nói"})
+        self.assertEqual(got["text"], "xem trang & nói")
+        with self.assertRaises(ValueError):
+            channels.bots["slack"].fetch({"url": "https://kẻ-lạ.vn/slack.com"})
+
+    def test_lark(self):
+        more = channels_more
+        self.assertEqual(more.unpack(more.pack([(1, 300), (8, b"abc")])), [(1, 300), (8, b"abc")])
+        self.on("lark", id="cli_1", secret="s")
+
+        def say(id_, text):
+            body = json.dumps({"header": {"event_type": "im.message.receive_v1"}, "event": {"sender": {"sender_type": "user"}, "message": {
+                "chat_id": "oc_1", "chat_type": "p2p", "message_id": id_, "message_type": "text", "content": json.dumps({"text": text})}}}).encode()
+            for i, part in enumerate((body[:50], body[50:])):
+                head = [(5, more.pack([(1, k), (2, v)])) for k, v in ((b"type", b"event"), (b"message_id", id_.encode()), (b"sum", b"2"), (b"seq", str(i).encode()))]
+                self.wire.frame(more.pack([(1, 5), (2, 6), (3, 7), (4, 1), *head, (8, part)]), 2)
+        self.talk("lark", say, "/open-apis/im/v1/messages", lambda b: b["receive_id"] == "oc_1" and json.loads(b["content"])["text"] == "Chào & <b>")
+        self.assertTrue(any(op == 2 and dict(more.unpack(d)).get(8) == b'{"code":200}' for op, d in self.wire.got))
+
+    def test_whatsapp(self):
+        self.on("whatsapp", phone="99", token="t", secret="bi-mat")
+        bot = channels.bots["whatsapp"]
+        self.wait(lambda: bot.state == "on")
+        self.assertEqual(channels_more.webhook("GET", {"hub.mode": "subscribe", "hub.verify_token": "sai", "hub.challenge": "1"}, "", b"")[0], 403)
+        self.assertEqual(channels_more.webhook("GET", {"hub.mode": "subscribe", "hub.verify_token": bot.word(), "hub.challenge": "42"}, "", b""), (200, "42"))
+
+        def say(id_, text, sign=None):
+            raw = json.dumps({"entry": [{"changes": [{"value": {"metadata": {"phone_number_id": "99"}, "contacts": [{"wa_id": "84", "profile": {"name": "Lan"}}],
+                                                               "messages": [{"from": "84", "id": id_, "type": "text", "text": {"body": text}}]}}]}]}).encode()
+            return channels_more.webhook("POST", {}, sign or "sha256=" + hmac.new(b"bi-mat", raw, "sha256").hexdigest(), raw)
+        self.assertEqual(say("x", "giả", "sha256=sai")[0], 403)
+        self.assertFalse(app.rows("SELECT * FROM people"))
+        self.talk("whatsapp", say, "/99/messages", lambda b: b.get("to") == "84" and b["text"]["body"] == "Chào & <b>")
+        shown = next(c for c in channels.status() if c["id"] == "whatsapp")
+        self.assertNotIn("bi-mat", json.dumps(shown))  # khoá đã lưu không hiện ra lại
+
+
+class Catalogue(unittest.TestCase):
+    def tearDown(self):
+        for c in app.rows("SELECT id FROM connections"):
+            connect.delete(c["id"])
+
+    def test_every_card(self):
+        """Thẻ nào cũng có nhóm và logo thật, trang Ứng dụng không cần đoán."""
+        icons = (app.ROOT / "static" / "icons.js").read_text(encoding="utf-8")
+        for s in connect.status()["services"]:
+            self.assertTrue(s["group"] and s["about"], s["id"])
+            if "." in s["logo"]:
+                self.assertTrue((app.ROOT / "static" / "logos" / s["logo"]).is_file(), s["logo"])
+            else:
+                self.assertIn(f'"{s["logo"]}"', icons, s["id"])
+            self.assertEqual(sum(k in s for k in ("kind", "same", "page", "no")), 1, s["id"])
+
+    def test_own_api(self):
+        seen, real = [], connect.send
+        connect.send = lambda url, body=None, headers={}, *a, **k: seen.append((url, headers)) or (200, {}, {"ok": 1, "echo": "bi-mat"})
+        try:
+            for style, want in (("", {"Authorization": "Bearer bi-mat"}), ("X-API-Key:{key}", {"X-API-Key": "bi-mat"}), ("?k={key}", None)):
+                id_ = connect.add({"service": "api", "fields": {"url": "https://api.vidu.vn/v1/", "key": "bi-mat", "style": style, "notes": "/orders: đơn"}})["id"]
+                self.assertIn("/orders: đơn", connect.hint())
+                text = connect.rest_get(connect.get_conn(id_), "/orders", {})
+                self.assertNotIn("bi-mat", text)
+                url, head = seen[-1]
+                self.assertTrue(url.startswith("https://api.vidu.vn/v1/orders?"))
+                self.assertEqual("k=bi-mat" in url, want is None)
+                self.assertLessEqual((want or {}).items(), head.items())
+        finally:
+            connect.send = real
+        with self.assertRaises(ValueError):
+            connect.add({"service": "api", "fields": {"url": "https://a.vn", "key": "k", "style": "bậy {key}"}})
+
+
+class Shelf(unittest.TestCase):
+    """Store: đọc gói, cài, cập nhật, gỡ. Gói giả làm ngay trong bộ nhớ."""
+
+    def look(self, body="Viết ngắn.", **more):
+        out = io.BytesIO()
+        with zipfile.ZipFile(out, "w") as z:
+            z.writestr("javis-pack.yaml", "name: Gói thử\nversion: 1.0.0\n")
+            z.writestr("skills/viet-thu/SKILL.md", f"---\nname: Viết thử\ndescription: Dùng khi thử\n---\n{body}")
+            z.writestr("skills/viet-thu/mau.md", "mẫu đi kèm")
+            z.writestr("agents/ban-thu.md", "---\nname: Bạn thử\nskills: [viet-thu]\n---\nLàm thử.")
+            z.writestr("workflows/quy-thu.md", "---\nname: Quy trình thử\nsteps:\n  - agent: ban-thu\n    task: Làm bước một\n---\n")
+            z.writestr("connectors/noi.json", json.dumps({"id": "noi-thu", "name": "Nối thử", "transport": "http", "url": "https://mcp.vidu.vn/mcp",
+                                                          "auth": {"type": "apikey", "fields": [{"key": "k", "label": "Khoá", "header": "X-Key: {k}"}]}}))
+            for name, text in more.items():
+                z.writestr(name, text)
+        return store.look(out.getvalue())
+
+    def test_round(self):
+        mine = app.insert("skills", {"name": "Viết thử", "description": "của tôi", "body": "đừng đè"})
+        seen = self.look()
+        self.assertEqual([k for k, _ in seen["items"]], ["Kỹ năng", "Trợ lý", "Quy trình", "Thẻ kết nối"])
+        self.assertFalse(app.rows("SELECT * FROM packs"))  # mới xem thì chưa cài gì
+        self.assertEqual(store.install(seen["id"])["kept"], ["Viết thử"])
+        self.assertEqual(app.one("SELECT body FROM skills WHERE id=?", mine)["body"], "đừng đè")
+        with app.db() as con:
+            con.execute("DELETE FROM skills WHERE id=?", (mine,))
+        for body in ("Bản một.", "Bản hai."):  # cài rồi cập nhật: vẫn chỉ một dòng
+            self.look(body)
+            store.install(seen["id"])
+        skill, = app.rows("SELECT * FROM skills WHERE name='Viết thử'")
+        self.assertEqual(skill["body"].strip(), "Bản hai.")
+        self.assertIn("mẫu đi kèm", store.skill_text(skill, "mau.md"))
+        with self.assertRaises(ValueError):
+            store.skill_text(skill, "../../teo.db")
+        card = next(s for s in connect.status()["services"] if s["id"] == "goi:noi-thu")
+        self.assertEqual(card["name"], "Nối thử")
+        with app.db() as con:
+            conn = con.execute("INSERT INTO connections(service,name,url,created) VALUES('goi:noi-thu','Nhà','https://mcp.vidu.vn/mcp','')").lastrowid
+        with self.assertRaises(ValueError):
+            store.uninstall(seen["id"])
+        connect.delete(conn)
+        store.uninstall(seen["id"])
+        self.assertFalse(app.rows("SELECT * FROM skills WHERE name='Viết thử'") + app.rows("SELECT * FROM packs"))
+        self.assertNotIn("goi:noi-thu", connect.SERVICES)
+
+    def test_bad_zip(self):
+        for name in ("../ra-ngoai.md", "C:/x.md"):
+            try:
+                self.look(**{name: "x"})
+            except ValueError:
+                continue
+            self.assertFalse((app.DATA.parent / "ra-ngoai.md").exists())
+        with self.assertRaises(ValueError):
+            store.look(b"khong phai zip")
 
 
 if __name__ == "__main__":

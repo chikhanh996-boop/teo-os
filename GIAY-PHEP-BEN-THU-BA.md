@@ -1,8 +1,10 @@
 # Phần của người khác dùng trong Tèo OS
 
 - Bố cục giao diện dựa theo Javis OS và hình nền trong `static/art/`: Copyright (c) 2026 Nguyễn Minh Quý (blogminhquy), giấy phép MIT, nguyên văn ở `static/art/LICENSE-javis-os.txt`. https://github.com/blogminhquy/javis-os
+- Cách nối Lark, Discord, Slack, WhatsApp trong `channels_more.py`, danh sách dịch vụ trong `services.py` và logo trong `static/logos/` dựa theo Javis OS, cùng giấy phép MIT ở trên. Logo và tên dịch vụ là nhãn hiệu của chủ sở hữu, chỉ dùng để nhận biết.
+- Gói tải từ trang Store không nằm trong Tèo OS, mỗi gói có tác giả và giấy phép riêng, ghi trong gói.
 - Phông chữ Be Vietnam Pro trong `static/fonts/`: SIL Open Font License, nguyên văn ở `static/fonts/OFL.txt`.
-- Thư viện trong `lib/`: pypdf (BSD), openpyxl và et_xmlfile (MIT), giấy phép nằm trong từng thư mục `*.dist-info`.
+- Thư viện trong `lib/`: pypdf (BSD), openpyxl, et_xmlfile và PyYAML (MIT), giấy phép nằm trong từng thư mục `*.dist-info`.
 - Biểu tượng trong `static/icons.js`: Lucide 1.27.0, giấy phép ISC, https://lucide.dev
 
 ISC License

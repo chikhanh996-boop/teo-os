@@ -306,18 +306,18 @@ class PageText(html.parser.HTMLParser):
             self.out.append(data)
 
 
-def curl(url):
+def curl(url, limit=3_000_000, seconds=20):
     # curl có sẵn trong Windows dùng kho chứng chỉ của hệ thống; Python thì hay thiếu chứng chỉ gốc.
     # --resolve: nối đúng địa chỉ vừa kiểm, tên miền đổi hướng giữa chừng cũng không lọt vào mạng nhà.
     done = subprocess.run(
         [os.path.join(os.environ["SystemRoot"], "System32", "curl.exe"), "-q", "-sS", "-g", "--compressed", "--noproxy", "*", "--proto", "=http,https",
-         "--ssl-revoke-best-effort", "--max-time", "20", "--max-filesize", "3000000", "--resolve", check_public(url),
+         "--ssl-revoke-best-effort", "--max-time", str(seconds), "--max-filesize", str(limit), "--resolve", check_public(url),
          "-A", "Mozilla/5.0 (compatible; personal-assistant)", "-w", "%{stderr}\n%{http_code}\n%{redirect_url}\n%{content_type}", "--url", url],
-        capture_output=True, stdin=subprocess.DEVNULL, timeout=30, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        capture_output=True, stdin=subprocess.DEVNULL, timeout=seconds + 10, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     error, code, target, kind = done.stderr.decode("utf-8", "replace").replace("\r", "").rsplit("\n", 3)
     if done.returncode and not done.stdout:
         raise ValueError("không tải được trang: " + (error.strip() or f"mã {done.returncode}")[:200])
-    return done.stdout[:3_000_000], int(code), target, kind
+    return done.stdout[:limit], int(code), target, kind
 
 
 def youtube_id(url):

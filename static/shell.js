@@ -16,6 +16,7 @@ const PAGES = {
   term: { name: "Terminal", icon: "terminal", tabs: [["Terminal", "power", { powerTab: "term" }]] },
   browser: { name: "Trình duyệt", icon: "globe", tabs: [["Trình duyệt", "power", { powerTab: "browser" }]] },
   apps: { name: "Ứng dụng", icon: "layout-grid", tabs: [["Ứng dụng", "connect"]] },
+  store: { name: "Store", icon: "package", tabs: [["Store", "store"]] },
   channels: { name: "Kênh Admin", icon: "send", tabs: [["Kênh Admin", "channels"]] },
   api: { name: "Webhook & API", icon: "webhook", tabs: [["Webhook", "power", { powerTab: "api", apiKind: "hook" }], ["Token API", "power", { powerTab: "api", apiKind: "api" }]] },
   models: { name: "Models", icon: "cpu", tabs: [["Cloud Model", "settings", { modelTab: "cloud" }, "globe"], ["Local Model", "settings", { modelTab: "local" }, "cpu"]] },
@@ -24,7 +25,7 @@ const PAGES = {
   account: { name: "Tài khoản", icon: "circle-user", tabs: [["Tài khoản", "phone"], ["Bảo mật", "security"]] },
 };
 const MENU = [["Làm việc", "square-kanban", ["tasks", "film", "crew", "team", "customers"]], ["Bộ não", "brain", ["notes", "files", "learn"]],
-  ["Năng lực", "zap", ["skills", "tools", "term", "browser"]], ["Kết nối", "plug", ["apps", "channels", "api"]]];
+  ["Năng lực", "zap", ["skills", "tools", "term", "browser"]], ["Kết nối", "plug", ["apps", "store", "channels", "api"]]];
 const FOOT = ["Hệ thống", "settings", ["models", "machine", "settings", "account"]];
 Object.assign(state, { page: "chat", tabAt: {}, powerTab: "tools" });
 

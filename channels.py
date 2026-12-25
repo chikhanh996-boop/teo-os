@@ -1,4 +1,4 @@
-"""Nhắn tin với Tèo qua Telegram và Zalo Bot. Tèo tự đi hỏi tin mới nên không cần mở cổng nào ra Internet."""
+"""Nhắn tin với Tèo qua Telegram và Zalo Bot (kênh khác nằm ở channels_more.py). Tèo tự đi hỏi tin mới nên không cần mở cổng nào ra Internet."""
 import collections
 import http.client
 import json
@@ -25,7 +25,7 @@ CHANNELS = {
     "telegram": {"name": "Telegram", "url": "https://api.telegram.org", "limit": 4096},
     "zalo": {"name": "Zalo Bot", "url": "https://bot-api.zaloplatforms.com", "limit": 2000},
 }
-LOCAL_ONLY = {"channel", "person"}  # ai được nhắn với Tèo chỉ đổi được khi ngồi trước máy tính
+LOCAL_ONLY = {"channel", "person", "channel-tools"}  # ai được nhắn với Tèo chỉ đổi được khi ngồi trước máy tính
 MAX_FILE = 20_000_000
 WAIT = 25  # giây chờ tin mỗi lượt hỏi
 ZALO_FILES = {".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".rtf", ".txt", ".csv", ".zip", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".mp3", ".m4a", ".wav", ".mp4", ".mov"}
@@ -63,12 +63,18 @@ def api(channel, token, method, within=30, **params):
     return request(urllib.request.Request(f"{CHANNELS[channel]['url']}/bot{token}/{method}", json.dumps(params).encode(), {"Content-Type": "application/json"}), within)
 
 
-def upload(channel, token, method, fields, field, name, raw):
+def form_data(fields, field, name, raw, kind="application/octet-stream"):
+    """Gói một file kèm vài ô chữ theo kiểu multipart. Trả về (nội dung, Content-Type)."""
     mark = uuid.uuid4().hex
     name = re.sub(r'["\r\n]', "_", name)
     body = b"".join(f'--{mark}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode() for k, v in fields.items())
-    body += f'--{mark}\r\nContent-Disposition: form-data; name="{field}"; filename="{name}"\r\nContent-Type: application/octet-stream\r\n\r\n'.encode() + raw + f"\r\n--{mark}--\r\n".encode()
-    return request(urllib.request.Request(f"{CHANNELS[channel]['url']}/bot{token}/{method}", body, {"Content-Type": f"multipart/form-data; boundary={mark}"}), 180)
+    body += f'--{mark}\r\nContent-Disposition: form-data; name="{field}"; filename="{name}"\r\nContent-Type: {kind}\r\n\r\n'.encode() + raw + f"\r\n--{mark}--\r\n".encode()
+    return body, f"multipart/form-data; boundary={mark}"
+
+
+def upload(channel, token, method, fields, field, name, raw):
+    body, kind = form_data(fields, field, name, raw)
+    return request(urllib.request.Request(f"{CHANNELS[channel]['url']}/bot{token}/{method}", body, {"Content-Type": kind}), 180)
 
 
 def plain(text):
@@ -268,14 +274,16 @@ class Bot:
             note = (self.api("sendMessage", chat_id=p["user"], text="🤔 Tèo đang nghĩ...", disable_notification=True).get("result") or {}).get("message_id")
         done = threading.Event()
         threading.Thread(target=self.typing, args=(p["user"], done), daemon=True).start()
-        final, shown = "", time.monotonic()
+        final, shown, trail = "", time.monotonic(), []
         try:
             for event in app.chat_turn(chat_id, text, flag.is_set):
                 if "error" in event:
                     final = "⚠️ " + event["error"]
                 elif "done" in event:
                     final = event["done"]
-                elif note and "step" in event and time.monotonic() - shown > 2.5:  # Telegram chặn nếu sửa tin quá dày
+                if "step" in event and event["step"] not in trail:
+                    trail.append(event["step"])
+                if note and "step" in event and time.monotonic() - shown > 2.5:  # Telegram chặn nếu sửa tin quá dày
                     shown = time.monotonic()
                     self.api("editMessageText", chat_id=p["user"], message_id=note, text="⏳ " + plain(event["step"])[:300])
         finally:
@@ -283,6 +291,8 @@ class Bot:
             if note:
                 self.api("deleteMessage", chat_id=p["user"], message_id=note)
         if final and not flag.is_set():
+            if trail and app.get_set("show_tools"):
+                final += "\n\nĐã dùng:\n" + "\n".join("- " + t[:100] for t in trail[-8:])
             self.deliver(p["user"], ("(Trả lời tin cũ)\n" if late else "") + final)
         return None
 
@@ -315,14 +325,23 @@ class Bot:
 
     def typing(self, user, done):
         while not done.is_set():
-            self.api("sendChatAction", chat_id=user, action="typing")
+            self.show_typing(user)
             done.wait(4.5)
+
+    def show_typing(self, user):
+        self.api("sendChatAction", chat_id=user, action="typing")
 
     def download(self, f):
         if (f["size"] or 0) > MAX_FILE:
             raise ValueError("File quá 20 MB, bot không tải về được.")
         if Path(f["name"]).suffix.lower() not in files.READABLE | set(files.MEDIA):
             raise ValueError(files.CAN_TAKE + ".")
+        raw = self.fetch(f)
+        if len(raw) > MAX_FILE:
+            raise ValueError("File quá 20 MB, bot không tải về được.")
+        return raw
+
+    def fetch(self, f):
         url = f.get("url")
         if self.channel == "telegram":
             path = (self.api("getFile", file_id=f["id"]).get("result") or {}).get("file_path")
@@ -333,19 +352,22 @@ class Bot:
             files.check_public(url)
         try:
             with urllib.request.urlopen(url, timeout=60) as r:
-                raw = r.read(MAX_FILE + 1)
+                return r.read(MAX_FILE + 1)
         except (OSError, http.client.HTTPException, ValueError):  # câu lỗi gốc có thể chứa token
             raise ValueError("Không tải được file, gửi lại giúp Tèo.") from None
-        if len(raw) > MAX_FILE:
-            raise ValueError("File quá 20 MB, bot không tải về được.")
-        return raw
 
     # ----- Gửi tin -----
+
+    def post(self, user, text):
+        return self.api("sendMessage", chat_id=user, text=text)
+
+    def close(self):
+        """Kênh giữ kết nối mở thì đóng ngay ở đây."""
 
     def send(self, user, text):
         for piece in split(plain(text), self.limit):
             for attempt in range(3):
-                r = self.api("sendMessage", chat_id=user, text=piece)
+                r = self.post(user, piece)
                 if r.get("ok"):
                     self.trouble = ""
                     break
@@ -355,7 +377,7 @@ class Bot:
                 if attempt == 2 or not (r.get("offline") or r.get("error_code") in (429, 500, 502, 503)):
                     self.trouble = "Có tin chưa gửi được: " + str(r.get("description"))[:200]
                     return r
-                self.off.wait(min(int((r.get("parameters") or {}).get("retry_after") or 3), 60))
+                self.off.wait(min(float((r.get("parameters") or {}).get("retry_after") or 3), 60))
         return {"ok": True}
 
     def deliver(self, user, text):
@@ -465,7 +487,7 @@ def send_file(chat_id, path):
     p = chat_id and owner_of(chat_id)
     bot = p and bots.get(p["channel"])
     if not bot:
-        raise ValueError("chỉ gửi file được khi đang nhắn qua Telegram hoặc Zalo")
+        raise ValueError("chỉ gửi file được khi đang nhắn qua kênh như Telegram, Zalo")
     found = files.safe_path(app.folder(), path)
     if not found.is_file():
         raise ValueError("không có file này")
@@ -486,11 +508,12 @@ def restart(channel):
         old = bots.pop(channel, None)
         if old:
             old.off.set()
+            old.close()
             for flag in old.running.values():
                 flag.set()
         token = app.load_secret("token:" + channel)
         if token and app.get_set("on:" + channel):
-            bots[channel] = Bot(channel, token)
+            bots[channel] = CHANNELS[channel].get("cls", Bot)(channel, token)
 
 
 def start():
@@ -501,13 +524,23 @@ def start():
             traceback.print_exc()
 
 
+def keys_of(channel):
+    try:
+        return json.loads(app.load_secret("token:" + channel) or "{}")
+    except (OSError, ValueError):  # khoá mã hoá bởi tài khoản Windows khác
+        return {}
+
+
 def status():
     out = []
+    host = app.get_set("remote_host")
+    hook = f"https://{host}/hook/whatsapp" if host else ""
     for c, v in CHANNELS.items():
-        bot = bots.get(c)
+        bot, kept = bots.get(c), keys_of(c) if "fields" in v else {}
         out.append({"id": c, "name": v["name"], "token": bool(app.get_set("token:" + c)), "on": bool(app.get_set("on:" + c)),
-                    "state": bot.state if bot else "off", "note": (bot.note or bot.trouble) if bot else "", "bot": bot.name if bot else "",
-                    "people": app.rows("SELECT id,name,code,allowed,alerts FROM people WHERE channel=? ORDER BY allowed,id DESC", c)})
+                    "state": bot.state if bot else "off", "note": (bot.note or bot.trouble) if bot else "", "bot": bot.name if bot else "", "tools": bool(app.get_set("show_tools")),
+                    "fields": [f | {"have": f["key"] in kept and (True if f.get("secret") else kept[f["key"]])} for f in v.get("fields", [])],
+                    **({"hook": hook, "word": bot.word() if bot else ""} if c == "whatsapp" else {}), "people": app.rows("SELECT id,name,code,allowed,alerts FROM people WHERE channel=? ORDER BY allowed,id DESC", c)})
     return out
 
 
@@ -516,7 +549,18 @@ def handle(name, body):
         channel = body["channel"]
         if channel not in CHANNELS:
             raise ValueError("Không có kênh này")
-        if "token" in body:
+        if "fields" in body:
+            keys = keys_of(channel) | {k: v for k, v in ((f["key"], str(body["fields"].get(f["key"]) or "").strip()) for f in CHANNELS[channel]["fields"]) if v}
+            for f in CHANNELS[channel]["fields"]:
+                if f.get("optional") and not f.get("secret"):
+                    keys[f["key"]] = str(body["fields"].get(f["key"]) or "").strip()
+                elif not keys.get(f["key"]):
+                    raise ValueError(f"Chưa điền {f['label']}")
+            CHANNELS[channel]["cls"].check(keys)
+            app.save_secret("token:" + channel, json.dumps(keys))
+        elif "fields" in CHANNELS[channel] and body.get("token") == "":
+            app.save_secret("token:" + channel, "")
+        elif "token" in body:
             token = str(body["token"]).strip()
             if token and not re.fullmatch(r"\d+:[A-Za-z0-9_.=+-]+", token):
                 raise ValueError("Token không đúng dạng. Chép nguyên dòng dạng 123456789:ABCdef...")
@@ -548,6 +592,8 @@ def handle(name, body):
                 flag.set()
         elif body.get("allow") and bot:
             threading.Thread(target=bot.send, args=(p["user"], "✅ Xong, từ giờ mình nói chuyện được rồi.\n\n" + HELP), daemon=True).start()
+    elif name == "channel-tools":
+        app.put_set("show_tools", "1" if body["on"] else "")
     elif name == "channel-test":
         bot, found = bots.get(body["channel"]), app.rows("SELECT * FROM people WHERE channel=? AND allowed=1", body["channel"])
         if not bot or not found:

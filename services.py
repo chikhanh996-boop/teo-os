@@ -5,6 +5,11 @@ steps: câu hướng dẫn, hoặc [câu, chữ trên nút, link]; {redirect} l�
 """
 GOOGLE = "https://www.googleapis.com/auth/"
 KEY = {"key": "key", "label": "Khoá (API key)", "secret": True}
+JSON_FILE = {"key": "file", "label": "Đường dẫn tới file JSON của service account", "hint": r"C:\...\khoa.json"}
+SERVICE_ACCOUNT = [["Trong Google Cloud, tạo một service account rồi tạo khoá dạng JSON. File khoá được tải về máy.", "Mở Service Accounts", "https://console.cloud.google.com/iam-admin/serviceaccounts"],
+                   "Cất file JSON vào thư mục riêng, không gửi cho ai, rồi dán đường dẫn của nó vào ô dưới."]
+RUNS = "Kết nối này tải và chạy một chương trình trên máy, với quyền của bạn. "
+ZALO = "https://git.javisos.com/javis-zalo/archive/v1.16.0.tar.gz"
 
 SERVICES = {
     "google": {
@@ -81,4 +86,93 @@ SERVICES = {
         "steps": ["Chép đúng dòng lệnh trong tài liệu của chương trình đó và dán vào ô đầu.", "Chương trình cần khoá thì điền dạng TEN=gia_tri, nhiều khoá cách nhau bằng dấu chấm phẩy."],
         "fields": [{"key": "command", "label": "Lệnh", "hint": "npx -y @modelcontextprotocol/server-memory"}, {"key": "env", "label": "Khoá và cài đặt (nếu có)", "optional": True, "secret": True}],
         "warn": "Chương trình này chạy với quyền của bạn trên máy, mức quyền của Tèo không ngăn được nó. Chỉ dùng thứ bạn tin."},
+    "cloudflare": {
+        "name": "Cloudflare", "icon": "", "kind": "key", "url": "https://mcp.cloudflare.com/mcp", "header": "Authorization: Bearer {key}",
+        "about": "DNS, Workers, Pages, KV, R2, D1, tường lửa, thống kê lưu lượng Cloudflare. Quyền của token quyết định Tèo được làm gì.",
+        "steps": [["Mở trang API Tokens của Cloudflare rồi bấm Create Token.", "Mở API Tokens", "https://dash.cloudflare.com/profile/api-tokens"],
+                  "Chọn Create Custom Token. Chỉ xem thì cấp Read cho các mảng bạn dùng, và thêm Account Resources: Read.", "Không bật lọc theo IP. Chép token ngay khi hiện ra và dán vào ô dưới."],
+        "fields": [KEY | {"label": "API Token"}]},
+    "cloudflare-web": {
+        "name": "Cloudflare (đăng nhập web)", "icon": "", "kind": "oauth", "url": "https://mcp.cloudflare.com/mcp",
+        "about": "Cùng dịch vụ Cloudflare nhưng không cần tạo token: đăng nhập rồi tích quyền muốn cấp ngay trên trang của họ.",
+        "steps": ["Bấm Kết nối, đăng nhập Cloudflare rồi chọn quyền muốn cấp. Chỉ muốn xem số liệu thì chỉ tích quyền đọc."]},
+    "asana": {
+        "name": "Asana", "icon": "", "kind": "oauth", "url": "https://mcp.asana.com/v2/mcp", "about": "Tìm việc, xem dự án, tiến độ, người phụ trách, hạn chót; tạo và cập nhật việc, bình luận trong Asana.",
+        "authorize_url": "https://app.asana.com/-/oauth_authorize", "token_url": "https://app.asana.com/-/oauth_token", "scope": "", "resource": "https://mcp.asana.com/v2",
+        "steps": [["Mở Developer console của Asana, bấm Create new app và chọn loại MCP app.", "Mở Asana", "https://app.asana.com/0/my-apps"],
+                  "Vào mục OAuth của app, thêm địa chỉ này vào ô Redirect URL: {redirect}", "Chép Client ID và Client secret của app vào hai ô dưới rồi bấm Kết nối.", "Trang Asana mở ra, chọn workspace rồi bấm Allow."],
+        "fields": [{"key": "client_id", "label": "Client ID"}, {"key": "client_secret", "label": "Client Secret", "secret": True}]},
+    "maps": {
+        "name": "Google Maps", "icon": "", "kind": "key", "stateless": True, "url": "https://mapstools.googleapis.com/mcp", "header": "X-Goog-Api-Key: {key}",
+        "try": ["resolve_names", {"queries": [{"text": "Hoan Kiem Lake, Hanoi, Vietnam"}]}],
+        "about": "Tìm quán, cửa hàng, đối thủ quanh một khu vực kèm link Maps, tính đường đi, xem thời tiết và chất lượng không khí.",
+        "steps": [["Mở Google Cloud, chọn hoặc tạo một dự án đã bật thanh toán. Chưa bật thì Google không cho gọi.", "Mở Billing", "https://console.cloud.google.com/billing"],
+                  ["Bật Maps Grounding Lite API cho đúng dự án đó.", "Mở trang bật API", "https://console.cloud.google.com/apis/library/mapstools.googleapis.com"],
+                  ["Tạo API key, bấm vào key rồi giới hạn chỉ dùng cho Maps Grounding Lite API.", "Mở Credentials", "https://console.cloud.google.com/apis/credentials"], "Chép key (bắt đầu bằng AIza) và dán vào ô dưới."],
+        "fields": [KEY | {"hint": "AIza..."}], "warn": "Google có thể tính tiền khi gọi vượt phần miễn phí."},
+    "botcake": {
+        "name": "Botcake", "icon": "", "kind": "rest", "about": "Khách hàng, thẻ, kịch bản và thống kê của chatbot Botcake. Chỉ xem.",
+        "base": "https://botcake.io/api/public_api/v1/pages/{page_id}", "in_url": {"page_id": r"([\w-]+)"}, "key": "access-token: ", "test": "/get_list_tag", "failed": lambda d: isinstance(d, dict) and d.get("success") is False,
+        "how": "GET Botcake, đường dẫn đã gồm page. /customer; /customer/<psid>; /customer/<psid>/customer_fields; /custom_fields; /get_list_tag; /get_tag_statistic; /flows; /flows/<flow_id>/statistics; /keywords; /sequences/; /message_templates.",
+        "steps": [["Mở Botcake → Cấu hình → Tích hợp → Public API → Tạo API Key.", "Xem hướng dẫn", "https://docs.pancake.biz/botcake/st-f2/st-p10/st-s2?lang=vi"], "Chép Page ID và khoá vào hai ô dưới. Tạo lại khoá thì kết nối cũ mất hiệu lực."],
+        "fields": [{"key": "page_id", "label": "Page ID"}, KEY]},
+    "api": {
+        "name": "API tuỳ chỉnh (API key)", "icon": "", "kind": "rest", "about": "Nối dịch vụ có REST API mà chưa có thẻ riêng: bán hàng, vận chuyển, hoá đơn... Tèo chỉ đọc (GET), không sửa.",
+        "key": "Authorization: Bearer ", "test": "",
+        "how": "GET REST API người dùng tự nối.",
+        "steps": ["Mở tài liệu API của dịch vụ, tìm địa chỉ gốc (base URL) và tạo một API key.", "Xem tài liệu nói khoá gửi kiểu nào. Kiểu Authorization: Bearer thì để trống ô Cách gửi khoá. Kiểu khác ghi dạng X-API-Key: {key} hoặc ?api_key={key}.",
+                  "Ghi vài đường dẫn hay dùng vào ô ghi chú để Tèo gọi đúng ngay."],
+        "fields": [{"key": "url", "label": "Địa chỉ gốc", "hint": "https://api.dichvu.com/v1"}, KEY, {"key": "style", "label": "Cách gửi khoá (nếu khác)", "hint": "X-API-Key: {key}", "optional": True},
+                   {"key": "notes", "label": "Ghi chú đường dẫn hay dùng", "hint": "/orders?from=YYYY-MM-DD: đơn hàng", "optional": True}],
+        "warn": "Chỉ nối dịch vụ bạn tin. Lúc nối Tèo chưa thử khoá, hãy nhờ Tèo đọc thử một mục ngay sau đó."},
+    "search-console": {
+        "name": "Google Search Console", "icon": "", "kind": "stdio", "command": "npx -y mcp-server-gsc@latest", "set": {}, "env": {"file": "GOOGLE_APPLICATION_CREDENTIALS"},
+        "about": "Khách tìm từ khoá gì ra trang web của bạn, lượt hiển thị, lượt bấm, trang nào nhiều người xem.",
+        "steps": [SERVICE_ACCOUNT[0], "Bật Search Console API trong cùng dự án.", "Vào Search Console → Cài đặt → Người dùng và quyền, thêm email của service account.", SERVICE_ACCOUNT[1]], "fields": [JSON_FILE], "warn": RUNS + "Cần Node.js."},
+    "analytics": {
+        "name": "Google Analytics (GA4)", "icon": "", "kind": "stdio", "command": "uvx analytics-mcp@latest", "set": {}, "env": {"file": "GOOGLE_APPLICATION_CREDENTIALS", "project": "GOOGLE_PROJECT_ID"},
+        "about": "Lượt truy cập, nguồn khách, chiến dịch, sự kiện, chuyển đổi và báo cáo thời gian thực của trang web. Chỉ xem.",
+        "steps": [SERVICE_ACCOUNT[0], "Bật cả hai: Google Analytics Data API và Google Analytics Admin API.", "Trong Google Analytics, thêm email của service account vào quyền truy cập property với vai trò Người xem.", SERVICE_ACCOUNT[1]],
+        "fields": [JSON_FILE, {"key": "project", "label": "Project ID trên Google Cloud", "hint": "ten-du-an-123456"}], "warn": RUNS + "Cần uv."},
+    "google-ads": {
+        "name": "Google Ads", "icon": "", "kind": "stdio", "command": "uvx google-ads-mcp@latest", "set": {}, "env": {"file": "GOOGLE_APPLICATION_CREDENTIALS", "developer": "GOOGLE_ADS_DEVELOPER_TOKEN", "manager": "GOOGLE_ADS_LOGIN_CUSTOMER_ID"},
+        "about": "Chiến dịch, chi phí, chuyển đổi, từ khoá Google Ads qua chương trình chính thức của Google.",
+        "steps": [SERVICE_ACCOUNT[0], ["Bật Google Ads API, rồi bấm Apply for access để lên mức Explorer. Mức mặc định chỉ đọc được tài khoản thử.", "Mở Google Ads API", "https://console.cloud.google.com/google/ads-apis/overview"],
+                  "Trong Google Ads → Quản trị → Quyền truy cập, thêm email của service account.", SERVICE_ACCOUNT[1]],
+        "fields": [JSON_FILE, {"key": "developer", "label": "Developer token (nếu có)", "optional": True, "secret": True}, {"key": "manager", "label": "ID tài khoản quản lý (nếu có)", "hint": "1234567890", "optional": True}], "warn": RUNS + "Cần uv."},
+    "zalo": {
+        "name": "Zalo Agent", "icon": "", "kind": "stdio", "command": "npx -y --prefer-offline " + ZALO + " mcp start", "set": {}, "env": {},
+        "about": "Đọc tin, tìm cuộc chat, xem thành viên nhóm và gửi tin bằng tài khoản Zalo cá nhân của bạn, đăng nhập bằng quét mã QR.",
+        "steps": ["Mở cửa sổ lệnh (trang Nâng cao, hoặc PowerShell của Windows) và chạy: npx -y --prefer-offline " + ZALO + " login", "Mã QR hiện ra. Mở Zalo trên điện thoại, bấm biểu tượng quét mã và quét.", "Quay lại đây bấm Kết nối."],
+        "warn": "Đây không phải cách chính thức của Zalo, tài khoản có thể bị khoá. Nên dùng Zalo phụ. " + RUNS + "Cần Node.js 20 trở lên."},
+    "notebooklm": {
+        "name": "Google NotebookLM", "icon": "", "kind": "stdio", "command": "uvx --from notebooklm-py[mcp]@latest notebooklm-mcp", "set": {}, "env": {"auth": "NOTEBOOKLM_AUTH_JSON"},
+        "about": "Xem sổ, đọc nguồn, hỏi đáp trong sổ, thêm nguồn và tạo tóm tắt trên NotebookLM.",
+        "steps": ["Mở cửa sổ lệnh và chạy: uvx --from \"notebooklm-py[browser]\" notebooklm login", "Đăng nhập Google trong trình duyệt hiện ra và mở NotebookLM một lần.",
+                  "Mở file .notebooklm\\profiles\\default\\storage_state.json trong thư mục người dùng của bạn, chép toàn bộ nội dung và dán vào ô dưới."],
+        "fields": [{"key": "auth", "label": "Nội dung storage_state.json", "secret": True}], "warn": "Nội dung này tương đương phiên đăng nhập Google của bạn, đừng gửi cho ai. NotebookLM chưa có cách nối chính thức. " + RUNS + "Cần uv."},
+}
+
+# Thẻ trỏ về dịch vụ có sẵn, và thẻ của Javis mà Tèo chưa nối được (no nói rõ vì sao).
+G = "Nằm trong thẻ Google của Tèo: đăng nhập một lần dùng được cả Gmail, Lịch, Drive, Docs, Sheets và Tasks."
+OTHERS = [
+    {"id": "gmail", "name": "Gmail", "about": "Đọc và tìm thư, soạn nháp, gắn nhãn. " + G, "same": "google"},
+    {"id": "google-calendar", "name": "Google Calendar", "about": "Xem lịch, tìm chỗ trống, tạo và sửa sự kiện. " + G, "same": "google"},
+    {"id": "google-sheets", "name": "Google Sheets", "about": "Đọc và ghi bảng tính. " + G, "same": "google"},
+    {"id": "google-tasks", "name": "Google Tasks", "about": "Xem, thêm, đặt hạn và đánh dấu việc xong. " + G, "same": "google"},
+    {"id": "fanpage", "name": "Kết nối Meta (Fanpage)", "about": "Bot trả lời tin nhắn Fanpage và hòm thư khách.", "page": "customers"},
+    {"id": "substack", "name": "Substack", "about": "Soạn và đăng bài trên Substack.", "no": "Substack chưa có cách nối chính thức, phải mượn phiên đăng nhập trong trình duyệt. Tèo chưa làm."},
+    {"id": "google-keep", "name": "Google Keep", "about": "Đọc và sửa ghi chú Google Keep.", "no": "Keep chưa có cách nối chính thức, phải đưa chìa khoá toàn quyền tài khoản Google. Tèo chưa làm vì quá rủi ro."},
+]
+
+# id: (nhóm, logo trong static/logos hoặc tên biểu tượng Lucide)
+LOOK = {
+    "google": ("Văn phòng", "google-workspace.svg"), "gmail": ("Văn phòng", "gmail.webp"), "google-calendar": ("Văn phòng", "google-calendar.png"), "google-sheets": ("Văn phòng", "google-sheets.png"),
+    "google-tasks": ("Văn phòng", "list-todo"), "google-keep": ("Văn phòng", "notebook"), "notebooklm": ("Văn phòng", "notebook"), "asana": ("Văn phòng", "asana.svg"), "notion": ("Văn phòng", "notebook"),
+    "canva": ("Marketing", "palette"), "substack": ("Marketing", "substack.svg"), "maps": ("Marketing", "map-pin"), "analytics": ("Marketing", "chart-column"), "search-console": ("Marketing", "search"),
+    "composio": ("Kho ứng dụng", "puzzle"), "cloudflare": ("Lập trình", "cloudflare.jpg"), "cloudflare-web": ("Lập trình", "cloudflare.jpg"), "program": ("Lập trình", "terminal"),
+    "zalo": ("Nhắn tin", "zalo.png"), "botcake": ("Nhắn tin", "botcake.png"), "fanpage": ("Nhắn tin", "meta.png"),
+    "shopify": ("Bán hàng", "shopify.svg"), "pancake": ("Bán hàng", "pancake-pos.png"),
+    "meta": ("Quảng cáo", "meta-ads.webp"), "tiktok": ("Quảng cáo", "tiktok-ads.webp"), "google-ads": ("Quảng cáo", "google-ads.webp"),
+    "other": ("Khác", "plug"), "api": ("Khác", "key-round"),
 }

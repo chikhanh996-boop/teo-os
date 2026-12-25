@@ -14,8 +14,8 @@ Lập ngày 25/12/2026 từ README và 38 tài liệu của Javis 0.786. Tài li
 - [x] Nhóm 4: nhắn với Tèo qua Telegram và Zalo Bot (ghép nối bằng mã, gửi và nhận file, lệnh nhanh, nhắc hẹn và việc nền báo về đúng người)
 
 ## Sẽ làm
-- [ ] Nhóm 4, phần còn lại: Slack, Discord, Lark (chỉ làm nếu bạn dùng)
-- [x] Nhóm 5, kết nối số liệu (MCP): Google, Notion, Canva, Composio, Shopify, Pancake, Quảng cáo Meta, TikTok, MCP bất kỳ; 3 mức quyền. Còn thiếu: Google Ads, Webcake, Botcake
+- [x] Nhóm 4, thêm: Slack, Discord, Lark, WhatsApp (mới thử với máy chủ giả, chưa thử tài khoản thật; chỉ chat riêng, chưa có nhóm; WhatsApp cần địa chỉ web công khai mới nhận được tin)
+- [x] Nhóm 5, kết nối số liệu (MCP): Google, Notion, Canva, Composio, Shopify, Pancake, Quảng cáo Meta, TikTok, MCP bất kỳ; 3 mức quyền. Đợt 12 thêm nhiều dịch vụ dán key. Còn thiếu: Substack, Google Keep
 - [x] Nhóm 6, chatbot cho khách: Zalo Bot, Telegram, Messenger; trả lời theo thông tin và tài liệu của bạn, hòm thư chung, gọi người, người thật tiếp quản, soạn giúp, dạy bot
 - [ ] Nhóm 6, phần còn lại: WhatsApp, Zalo OA, WeChat (cần địa chỉ web công khai), bình luận Facebook, Instagram, ảnh và file cho khách, nhóm chat, khung chat trên web
 - [x] Nhóm 7, giọng nói và hình ảnh: gọi thoại rảnh tay, đọc câu trả lời, tin thoại, xem ảnh và PDF chụp ảnh, vẽ ảnh (kể cả từng cảnh phim, có ảnh mẫu nhân vật), phụ đề YouTube
@@ -25,11 +25,13 @@ Lập ngày 25/12/2026 từ README và 38 tài liệu của Javis 0.786. Tài li
 - [x] Nhóm 9, nâng cao: chạy lệnh, trình duyệt riêng, điều khiển máy (đều phải bấm Cho phép), plugin, tìm trên mạng, cửa sổ lệnh, lệnh `teo`, webhook và API, đếm token, hoàn tác dữ liệu, bộ não Grok API, ChatGPT qua Codex, Ollama trên máy
 - [x] Đợt 10, dùng hằng ngày: lệnh gạch chéo, /plan, /goal, /compact, nút trả lời, hàng chờ, nhóm chat, tìm trong mọi cuộc chat, ghim và đổi tên; trang Tài liệu sửa, xem ảnh và video, đổi tên, xoá, tải .zip; ô đánh dấu trong ghi chú; thùng rác 30 ngày; trí nhớ theo kho; nhận và xuất skill; mức suy nghĩ; MCP chạy bằng lệnh trên máy
 - [x] Đợt 11: giao diện bố trí lại theo Javis OS (menu nhóm, sáng và tối, từng trang), trang Tài nguyên máy, nhật ký bảo mật, Excel đời cũ .xls, bộ não tự điền địa chỉ (chuẩn OpenAI), nghe video YouTube không có phụ đề (chưa thử với video thật), bộ cài cho máy khác
-- [ ] Phần giao diện Javis có mà Tèo chưa: cửa hàng (Store), Chia sẻ bằng link, Cookies, linh vật, nhiều nhân viên, thống kê chatbot, trình duyệt nhúng trong trang
+- [x] Đợt 12: Store (xem, tìm, cài, gỡ, cập nhật gói từ kho công khai của Javis và từ tệp .zip), trang Ứng dụng thêm nhiều dịch vụ, logo, nhóm và ô tìm
+- [ ] Store, phần còn lại: 17 gói kết nối, 6 công cụ và 1 trọn bộ viết riêng cho lõi Javis nên chưa cài được
+- [ ] Phần giao diện Javis có mà Tèo chưa: Chia sẻ bằng link, Cookies, linh vật, nhiều nhân viên, thống kê chatbot, trình duyệt nhúng trong trang
 - [ ] Nhóm 9, phần còn lại: Grok CLI, Antigravity (rủi ro khoá tài khoản), hook trước và sau mỗi lệnh, nhiều cửa sổ lệnh, theo dõi trang cần đăng nhập, webhook từ internet, tự cập nhật, giao diện tiếng khác
 
 ## Cần bạn cung cấp
-- Nhóm 4: token bot Telegram hoặc Zalo, dán ở trang Kênh nhắn tin. Nhóm 5: tài khoản hoặc key của từng dịch vụ.
+- Nhóm 4: token bot của kênh bạn dùng, dán ở trang Kênh Admin. Nhóm 5: tài khoản hoặc key của từng dịch vụ.
 - Nhóm 7: vẽ ảnh cần API key OpenAI hoặc Gemini. Giọng ElevenLabs cần key ElevenLabs. Gọi thoại và đọc bằng giọng trên máy thì miễn phí.
 
 ## Có rủi ro khoá tài khoản, chỉ làm khi bạn đồng ý
