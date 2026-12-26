@@ -19,7 +19,7 @@ VIEWS.general = async () => {
     el("div", { className: "row", style: "margin-top:12px" }, btn([icon("cpu"), " Đổi bộ não"], () => goPage("models")), btn([icon("circle-user"), " Tài khoản"], () => goPage("account"))));
   const look = setCard("Giao diện", "Màu nền của Tèo trên thiết bị này.",
     el("div", { className: "seg" }, [["dark", "Tối"], ["light", "Sáng"], ["auto", "Tự động"]].map(([id, name]) => btn(name, () => { setTheme(id); again(); }, mode === id ? "on" : ""))));
-  main.replaceChildren(pageBox("", system, soulCard(soul, again), look, ...(g.remote
+  main.replaceChildren(pageBox("", system, soulCard(soul, again), look, petCard(again), ...(g.remote
     ? [pushCard(g), el("p", { className: "dim" }, "Truy cập từ xa và khởi động cùng Windows chỉ chỉnh được khi ngồi trước máy tính.")]
     : [linkCard(g, again), startCard(g, again)])));
 };

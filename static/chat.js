@@ -162,6 +162,7 @@ async function viewChat() {
     const out = bubble({ who: "teo", text: "Tèo đang nghĩ..." });
     const abort = state.abort = new AbortController();
     sync();
+    pet("think");
     let answer = "", failed = "";
     try {
       const r = await fetch("/api/chat/" + state.chat, { method: "POST", headers: { "X-Teo": "1" }, body: JSON.stringify({ text, call: Boolean(spoken) }), signal: abort.signal });
@@ -180,6 +181,7 @@ async function viewChat() {
           if (ev.asked) log.querySelector(`[data-ask="${ev.asked}"]`)?.remove();
           answer = ev.done ?? answer + (ev.text || (ev.step ? `\n\n${ev.step}\n\n` : ""));
         }
+        pet(answer ? "talk" : "think");
         paint(out, answer.replace(/```teo[\s\S]*?(```|$)/g, "").trim() || "Tèo đang ghi vào app...");
         log.scrollTop = log.scrollHeight;
       }
@@ -187,6 +189,7 @@ async function viewChat() {
       failed = e.name === "AbortError" ? "Đã dừng." : e.message;
     }
     log.querySelectorAll("[data-ask]").forEach(c => c.remove());
+    if (failed === "Đã dừng.") pet(""); else pet(failed ? "sad" : "happy", 2500);
     if (failed) { out.innerHTML = md(answer); out.append(el("p", { className: failed === "Đã dừng." ? "dim" : "late" }, failed)); }
     else acts(out, { who: "teo" }, () => answer);
     if (state.abort === abort) {

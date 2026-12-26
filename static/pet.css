@@ -1,0 +1,44 @@
+#pet{position:fixed;z-index:15;width:var(--pet);height:var(--pet);transition:transform .25s ease;touch-action:none}
+#pet[hidden],.locked #pet,.staff #pet{display:none}
+#pet.right{right:0;transform:translateX(42%)}
+#pet.left{left:0;transform:translateX(-42%)}
+#pet:hover,#pet:focus-within,#pet.out,#pet[data-mood=think],#pet[data-mood=talk],#pet[data-mood=happy],#pet[data-mood=sad],#pet[data-mood=listen]{transform:none}
+#pet .p-face{all:unset;display:block;width:100%;height:100%;cursor:grab;border-radius:50%;filter:drop-shadow(0 4px 10px rgba(0,0,0,.28));animation:p-breathe 4s ease-in-out infinite}
+#pet .p-face:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+#pet .p-face svg{width:100%;height:100%;overflow:visible;display:block}
+#pet .p-face *{pointer-events:none}
+.p-hair,.p-eyes,.p-grin,.p-talk{fill:#232331}
+.p-skin{fill:var(--skin)}
+.p-cheek{fill:#f0847b;opacity:.6}
+.p-shine,.p-tooth{fill:#fff}
+.p-line{fill:none;stroke:#232331;stroke-width:4;stroke-linecap:round}
+.p-eyes{transform:translate(var(--ex,0),var(--ey,0))}
+.p-open{transform-origin:50px 54px;animation:p-blink 5s infinite}
+.p-glad,.p-shut,.p-brow,.p-talk,.p-flat,.p-frown{display:none}
+#pet[data-mood=happy] :is(.p-eyes,.p-brow),#pet[data-mood=sleep] :is(.p-eyes,.p-grin),#pet[data-mood=think] .p-grin,#pet[data-mood=talk] .p-grin,#pet[data-mood=sad] .p-grin{display:none}
+#pet[data-mood=happy] .p-glad,#pet[data-mood=sleep] :is(.p-shut,.p-flat),#pet[data-mood=think] :is(.p-brow,.p-flat),#pet[data-mood=listen] .p-brow,#pet[data-mood=talk] .p-talk,#pet[data-mood=sad] .p-frown{display:inline}
+#pet[data-mood=think] .p-eyes{transform:translate(2px,-5px)}
+#pet[data-mood=think] .p-face{animation:p-tilt 1.6s ease-in-out infinite}
+#pet[data-mood=happy] .p-face{animation:p-hop .5s ease 2}
+.p-talk{transform-origin:50px 76px;animation:p-mouth .32s ease-in-out infinite alternate}
+.p-menu,.p-say{position:absolute;bottom:0;background:var(--bg2);border:1px solid var(--border);border-radius:14px;box-shadow:var(--shadow-2);color:var(--text)}
+#pet:not(.low) :is(.p-menu,.p-say){bottom:auto;top:0}
+#pet.right :is(.p-menu,.p-say){right:calc(100% + 10px)}
+#pet.left :is(.p-menu,.p-say){left:calc(100% + 10px)}
+.p-menu{padding:6px;display:grid;gap:2px;width:190px}
+.p-menu[hidden],.p-say[hidden]{display:none}
+.p-menu button{display:flex;gap:10px;align-items:center;justify-content:flex-start;border:0;background:none;width:100%;min-height:40px}
+.p-menu button:hover{background:var(--surface-3)}
+.p-say{padding:8px 12px;width:max-content;max-width:min(230px,60vw);font-size:13px}
+.p-dots{gap:8px}
+.p-dots button{width:32px;height:32px;min-height:0;padding:0;border-radius:50%}
+.p-dots button.on{outline:2px solid var(--accent);outline-offset:2px}
+/* Màn hình nhỏ: chỉ ra hẳn khi mở menu, để không che chữ. */
+@media (max-width:700px){#pet.right:not(.out){transform:translateX(50%)}#pet.left:not(.out){transform:translateX(-50%)}}
+@keyframes p-breathe{50%{transform:translateY(-2px)}}
+@keyframes p-blink{0%,94%,100%{transform:none}97%{transform:scaleY(.08)}}
+@keyframes p-tilt{0%,100%{transform:rotate(-5deg)}50%{transform:rotate(5deg)}}
+@keyframes p-hop{40%{transform:translateY(-10px)}}
+@keyframes p-mouth{to{transform:scaleY(.35)}}
+@media (prefers-reduced-motion:reduce){#pet,#pet *{animation:none!important;transition:none!important}}
+@media print{#pet{display:none}}

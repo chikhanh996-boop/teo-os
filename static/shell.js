@@ -123,6 +123,8 @@ async function brainLabel() {
 }
 async function poll() {
   const n = (await get("inbox?read=0")).length, badge = document.getElementById("unread");
+  if (n > (poll.last ?? n) && !state.abort) pet("happy", 8000, "Có thư mới trong Hộp thư nè!");
+  poll.last = n;
   badge.hidden = !n;
   badge.textContent = n;
   // Kết quả việc nền vừa về cuộc chat đang mở thì vẽ lại, giữ nguyên chữ đang gõ.
