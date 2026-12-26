@@ -25,7 +25,7 @@ async function viewPower() {
   if (!LOCAL) return main.replaceChildren(el("p", { className: "none" }, "Mục này chỉ dùng được khi ngồi trước máy tính."));
   const s = await get("power");
   const again = () => show("power");
-  const page = { tools: toolsPage, browser: browserPage, term: termCard, api: tokenCard }[tab]?.(s, again) || await backupCard();
+  const page = { tools: toolsPage, browser: browserPage, term: termCard, api: tokenCard, update: updateCard }[tab]?.(s, again) || await backupCard();
   if (state.view === "power" && state.powerTab === tab) main.replaceChildren(page);
 }
 
@@ -81,7 +81,7 @@ function toolsPage(s, again) {
     el("label", { className: "tl-search" }, icon("search", 18), find), add, list));
 }
 
-// ---------- Trình duyệt: Tèo dùng một cửa sổ riêng trên máy, không nhúng được vào trang ----------
+// ---------- Trình duyệt: Tèo dùng một cửa sổ riêng trên máy; trang này hiện ảnh chụp liên tục của nó và chuyển lại thao tác của bạn ----------
 function browserPage(s, again) {
   const on = s.switches.browser, live = on && s.browser;
   const turn = async value => { try { await post("power", { key: "browser", on: value }); } finally { again(); } };
@@ -89,12 +89,62 @@ function browserPage(s, again) {
   const openWindow = btn([icon("external-link"), live ? " Đưa cửa sổ lên" : " Mở cửa sổ trình duyệt"], async e => { await busy(e.currentTarget, "Đang mở...", () => post("browser")); again(); }, live ? "" : "go");
   return el("div", { className: "brw" }, el("div", { className: "brw-bar" }, el("span", { className: "state" + (live ? " ok" : "") }, el("i", { className: "dot" }), !on ? "Đang tắt" : live ? "Cửa sổ đang mở" : "Đã bật, chưa mở cửa sổ"),
     el("span", { className: "grow" }), el("label", { className: "check" }, "Cho Tèo dùng trình duyệt", box)),
-  el("div", { className: "brw-mid" }, el("span", { className: "big" }, icon("globe", 34)),
+  live ? browserLive(again) : el("div", { className: "brw-mid" }, el("span", { className: "big" }, icon("globe", 34)),
     el("b", {}, !on ? "Trình duyệt đang tắt" : live ? "Cửa sổ trình duyệt của Tèo đang mở" : "Chưa mở cửa sổ nào"),
     el("p", {}, !on ? SWITCH_TEXT.browser[1] : live ? "Cửa sổ nằm trên màn hình máy tính này. Bạn tự đăng nhập các trang trong đó, rồi nhờ Tèo mở trang, đọc, bấm và gõ trong chat."
       : "Mở cửa sổ để tự đăng nhập các trang bạn muốn Tèo dùng. Tèo không thấy mật khẩu của bạn."),
     on ? openWindow : btn("Bật trình duyệt", () => turn(true), "go"),
     el("p", { className: "dim" }, "Tèo hỏi bạn trước khi mở trang lạ, đọc trang đang mở, bấm hay gõ. Chỉ dùng được khi chat ngay trên máy này.")));
+}
+
+function browserLive(again) {
+  const pic = el("img", { className: "brw-pic", tabIndex: 0, alt: "Trang web đang mở. Bấm vào rồi gõ phím như bình thường.", draggable: false });
+  const url = el("input", { placeholder: "Gõ địa chỉ hoặc chữ cần tìm rồi Enter", ariaLabel: "Địa chỉ", spellcheck: false, autocomplete: "off" }), strip = el("div", { className: "row brw-tabs" }), note = el("p", { className: "dim" });
+  let line = Promise.resolve(), front = "", seen = "";
+  // Xếp hàng để phím và cú bấm tới trang đúng thứ tự.
+  const act = body => (line = line.then(() => post("browser-act", body)).catch(e => toast(e.message)));
+  const tabs = async () => {
+    const list = await get("browser-tabs");
+    if (!list.length) return again();
+    front = list[0].id;
+    if (document.activeElement !== url) url.value = list[0].url === "about:blank" ? "" : list[0].url;
+    const now = JSON.stringify(list);
+    if (now === seen) return;
+    seen = now;
+    // Chrome xếp tab vừa dùng lên đầu, nên sắp theo mã để các nút không nhảy chỗ.
+    strip.replaceChildren(...[...list].sort((a, b) => a.id < b.id ? -1 : 1).map(t => el("span", { className: "brw-tab" + (t.id === front ? " on" : "") }, btn(t.title.slice(0, 28), () => act({ do: "tab", id: t.id }), "", t.title), btn(icon("x", 13), () => act({ do: "close", id: t.id }), "", "Đóng tab"))),
+      btn(icon("plus", 15), () => act({ do: "new" }), "", "Tab mới"));
+  };
+  const loop = async () => {
+    if (!pic.isConnected) return;
+    if (!document.hidden) try {
+      await tabs();
+      if (!pic.isConnected) return;
+      const next = new Image();
+      next.src = "/api/browser-view?t=" + Date.now();
+      await next.decode();
+      pic.src = next.src.replace(/^.*(?=\/api)/, "");
+      note.textContent = "";
+    } catch { note.textContent = "Chưa chụp được trang, đang thử lại..."; }
+    setTimeout(loop, 900);
+  };
+  const spot = e => { const r = pic.getBoundingClientRect(); return { x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height }; };
+  pic.onclick = e => { pic.focus(); act({ do: "click", ...spot(e) }); };
+  let by = 0, timer;
+  pic.addEventListener("wheel", e => { e.preventDefault(); by += e.deltaY; const at = spot(e); clearTimeout(timer); timer = setTimeout(() => { act({ do: "scroll", by, ...at }); by = 0; }, 80); }, { passive: false });
+  pic.onkeydown = e => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key === "Tab" && e.shiftKey) return;  // lối thoát cho người chỉ dùng bàn phím
+    if (e.key.length === 1) act({ do: "text", text: e.key });
+    else if (/^(Enter|Backspace|Tab|Escape|Delete|Home|End|Page(Up|Down)|Arrow\w+)$/.test(e.key)) act({ do: "key", key: e.key });
+    else return;
+    e.preventDefault();
+  };
+  pic.addEventListener("paste", e => { e.preventDefault(); act({ do: "text", text: e.clipboardData.getData("text/plain") }); });
+  setTimeout(loop);
+  const go = (pic_, what, title) => btn(icon(pic_, 16), () => act({ do: what }), "", title);
+  return el("div", { className: "brw-live" }, strip, el("form", { className: "row brw-url", onsubmit: e => { e.preventDefault(); if (url.value.trim()) act({ do: "open", url: url.value }); url.blur(); } },
+    go("arrow-left", "back", "Quay lại"), go("arrow-right", "forward", "Đi tới"), go("refresh-cw", "reload", "Tải lại"), url), note, el("div", { className: "brw-view" }, pic));
 }
 
 // ---------- Mức dùng ----------
@@ -123,6 +173,22 @@ async function usageCard() {
 
 // ---------- Terminal ----------
 function termCard() {
+  const page = el("div", { style: "height:100%;display:flex;flex-direction:column;gap:10px" }), open = state.terms ||= [1];
+  const draw = () => {
+    const now = state.term = open.includes(state.term) ? state.term : open[0];
+    page.replaceChildren(el("div", { className: "row" }, open.map(n => btn("Cửa sổ " + n, () => { state.term = n; draw(); }, "br-chip" + (n === now ? " on" : ""))),
+      open.length < 6 && btn(icon("plus"), () => { state.term = [1, 2, 3, 4, 5, 6].find(n => !open.includes(n)); open.push(state.term); draw(); }, "", "Mở thêm cửa sổ lệnh"),
+      open.length > 1 && btn([icon("x"), " Đóng cửa sổ " + now], async () => {
+        if (!confirm("Đóng cửa sổ này? Lệnh đang chạy trong đó sẽ dừng.")) return;
+        await post("term", { do: "close", id: now });
+        open.splice(open.indexOf(now), 1);
+        draw();
+      })), termBox(now));
+  };
+  draw();
+  return page;
+}
+function termBox(id) {
   let at = 0, timer;
   const out = el("pre", { className: "term", tabIndex: 0, ariaLabel: "Kết quả lệnh" });
   const line = el("input", { placeholder: "Gõ lệnh PowerShell rồi Enter", spellcheck: false, autocomplete: "off", ariaLabel: "Lệnh" });
@@ -131,7 +197,7 @@ function termCard() {
   const poll = async () => {
     clearTimeout(timer);
     if (!out.isConnected) return;
-    const r = await get("term?at=" + at);
+    const r = await get(`term?id=${id}&at=${at}`);
     at = r.at;
     status.classList.toggle("ok", r.alive);
     status.lastChild.textContent = r.alive ? "Đang chạy" : "Chưa chạy";
@@ -141,12 +207,12 @@ function termCard() {
   setTimeout(poll);  // chờ khung được gắn vào trang rồi mới hỏi
   line.onkeydown = e => { if (e.key === "ArrowUp" && past.length) { e.preventDefault(); line.value = past.pop(); } };
   return el("div", { className: "tm" }, el("div", { className: "tm-bar" }, icon("terminal"), status, el("span", { className: "grow dim" }, "PowerShell trên máy này, dành cho bạn tự gõ"),
-    btn("Xoá", () => { out.textContent = ""; }, "", "Xoá chữ trên màn hình"), btn("Dừng", () => post("term", { do: "stop" }).then(poll), "bad", "Tắt cửa sổ lệnh đang chạy")), out,
+    btn("Xoá", () => { out.textContent = ""; }, "", "Xoá chữ trên màn hình"), btn("Dừng", () => post("term", { do: "stop", id }).then(poll), "bad", "Tắt cửa sổ lệnh đang chạy")), out,
   el("form", { className: "tm-in", onsubmit: async e => {
     e.preventDefault();
     if (!line.value.trim()) return;
     past.push(line.value);
-    await post("term", { do: "send", line: line.value });
+    await post("term", { do: "send", id, line: line.value });
     line.value = "";
     poll();
   } }, el("span", { className: "tm-ps" }, ">"), line, el("button", { className: "go" }, "Chạy")),
@@ -193,5 +259,32 @@ async function backupCard() {
       await post("restore", { name: b.name });
       location.reload();
     }))), "Chưa có bản sao lưu nào."));
+}
+// ---------- Cập nhật ----------
+function updateCard() {
+  const file = el("input", { type: "file", accept: ".zip", ariaLabel: "File ZIP của Tèo OS" });
+  const go = btn([icon("download"), " Cập nhật"], () => busy(go, "Đang cập nhật...", async () => {
+    if (!file.files[0]) return toast("Chọn file ZIP trước");
+    if (!confirm("Chỉ cài file ZIP bạn tự tải từ repo Tèo OS, vì mã trong đó chạy với quyền của bạn trên máy này. Tiếp tục?")) return;
+    const res = await fetch("/api/update-zip", { method: "POST", headers: { "X-Teo": "1" }, body: file.files[0] }), r = await res.json();
+    if (!res.ok) return toast(r.error);
+    if (!r.changed) return toast("Bạn đang dùng đúng bản này rồi.");
+    if (r.libs) return toast("Đã chép bản mới. Bản này cần thêm thư viện: đóng Tèo rồi chạy lại CAI-DAT.cmd.");
+    toast(`Đã thay ${r.changed} file, đang khởi động lại...`);
+    await restartTeo();
+  }), "go");
+  const again = btn([icon("refresh-cw"), " Khởi động lại Tèo"], () => confirm("Khởi động lại Tèo? Câu đang trả lời và việc nền đang chạy sẽ dừng.") && busy(again, "Đang khởi động lại...", restartTeo));
+  return pageBox("slim", setCard("Cập nhật từ file ZIP", "Chat, ghi chú, phim, key và mọi thứ trong thư mục data không bị đụng tới. Bản mã cũ được cất ở data\\backup-code.",
+    el("ol", {}, el("li", {}, "Mở repo Tèo OS trên GitHub, bấm Code rồi Download ZIP."), el("li", {}, "Chọn file ZIP vừa tải ở đây rồi bấm Cập nhật.")), el("div", { className: "row" }, file, go)),
+  setCard("Khởi động lại", "Dùng khi Tèo chạy lạ hoặc vừa đổi mã.", again));
+}
+async function restartTeo() {
+  await post("restart");
+  await new Promise(r => setTimeout(r, 3000));
+  for (let i = 0; i < 40; i++) {
+    if (await fetch("/api/health").then(r => r.ok, () => false)) return location.reload();
+    await new Promise(r => setTimeout(r, 700));
+  }
+  toast("Tèo chưa mở lại được. Bấm biểu tượng Tèo OS ngoài desktop.");
 }
 VIEWS.power = viewPower;

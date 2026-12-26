@@ -26,6 +26,7 @@ from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+import browser
 import channels
 import channels_more
 import connect
@@ -39,9 +40,10 @@ import knowledge
 import media
 import power
 import store
+import updater
 from files import fold
 
-store.app = markets.app = channels_more.app = extra.app = power.app = power.browser.app = jobs.app = gate.app = media.app = channels.app = connect.app = customers.app = knowledge.app = sys.modules[__name__]
+updater.app = store.app = markets.app = channels_more.app = extra.app = power.app = power.browser.app = jobs.app = gate.app = media.app = channels.app = connect.app = customers.app = knowledge.app = sys.modules[__name__]
 
 ROOT = Path(__file__).resolve().parent
 DATA = Path(os.environ.get("TEO_DATA") or ROOT / "data")
@@ -80,6 +82,7 @@ NEW_COLUMNS = {
     "chats": {"person_id": "INTEGER REFERENCES people ON DELETE SET NULL", **extra.CHAT_COLUMNS},
     "memories": {"vault_id": "INTEGER"},
     "customers": {"tags": "TEXT DEFAULT ''"},
+    "bots": {"hours": "TEXT DEFAULT ''"},
 }
 
 # Bảng và cột mà giao diện được đọc, ghi. Tên cột trong câu SQL chỉ lấy từ đây.
@@ -1010,11 +1013,11 @@ def run_turn(chat, stream, urls, stopped, local=False, plan=False):
 # ---------- Máy chủ ----------
 
 STATIC = {"/": ("index.html", "text/html"), "/page-chat.css": ("page-chat.css", "text/css"), "/page-work.css": ("page-work.css", "text/css"), "/page-app.css": ("page-app.css", "text/css"), "/page-brain.css": ("page-brain.css", "text/css"), "/page-link.css": ("page-link.css", "text/css"), "/page-system.css": ("page-system.css", "text/css"), "/tasks.js": ("tasks.js", "text/javascript"), "/system.js": ("system.js", "text/javascript"), "/icons.js": ("icons.js", "text/javascript"), "/shell.js": ("shell.js", "text/javascript"), "/theme.js": ("theme.js", "text/javascript"), "/app.js": ("app.js", "text/javascript"), "/crew.js": ("crew.js", "text/javascript"), "/style.css": ("style.css", "text/css"),
-          "/teo.ico": ("teo.ico", "image/x-icon"), "/phone.js": ("phone.js", "text/javascript"), "/channels.js": ("channels.js", "text/javascript"), "/connect.js": ("connect.js", "text/javascript"), "/customers.js": ("customers.js", "text/javascript"), "/wiki.js": ("wiki.js", "text/javascript"), "/voice.js": ("voice.js", "text/javascript"), "/power.js": ("power.js", "text/javascript"), "/chat.js": ("chat.js", "text/javascript"), "/files.js": ("files.js", "text/javascript"), "/store.js": ("store.js", "text/javascript"), "/page-store.css": ("page-store.css", "text/css"), "/sw.js": ("sw.js", "text/javascript"),
+          "/teo.ico": ("teo.ico", "image/x-icon"), "/phone.js": ("phone.js", "text/javascript"), "/channels.js": ("channels.js", "text/javascript"), "/connect.js": ("connect.js", "text/javascript"), "/customers.js": ("customers.js", "text/javascript"), "/wiki.js": ("wiki.js", "text/javascript"), "/voice.js": ("voice.js", "text/javascript"), "/power.js": ("power.js", "text/javascript"), "/chat.js": ("chat.js", "text/javascript"), "/files.js": ("files.js", "text/javascript"), "/query.js": ("query.js", "text/javascript"), "/store.js": ("store.js", "text/javascript"), "/page-store.css": ("page-store.css", "text/css"), "/sw.js": ("sw.js", "text/javascript"),
           "/manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json"), "/icon-192.png": ("icon-192.png", "image/png"),
           "/icon-512.png": ("icon-512.png", "image/png")}
 # Từ xa không được đụng: những thứ mở rộng quyền đọc file hoặc nới lỏng bảo mật của máy.
-LOCAL_ONLY = gate.LOCAL_ONLY | channels.LOCAL_ONLY | connect.LOCAL_ONLY | customers.LOCAL_ONLY | knowledge.LOCAL_ONLY | power.LOCAL_ONLY | store.LOCAL_ONLY | {"folder", "open-folder"}
+LOCAL_ONLY = gate.LOCAL_ONLY | channels.LOCAL_ONLY | connect.LOCAL_ONLY | customers.LOCAL_ONLY | knowledge.LOCAL_ONLY | power.LOCAL_ONLY | store.LOCAL_ONLY | updater.LOCAL_ONLY | {"folder", "open-folder"}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -1091,6 +1094,10 @@ class Handler(BaseHTTPRequestHandler):
                 if remote:
                     raise ValueError("Mục này chỉ đổi được khi ngồi trước máy tính")
                 return self.reply(store.look(raw))
+            if (self.command, path) == ("POST", "/api/update-zip"):
+                if remote:
+                    raise ValueError("Mục này chỉ đổi được khi ngồi trước máy tính")
+                return self.reply(updater.install(raw))
             if (self.command, path) == ("POST", "/api/hear"):
                 return self.reply({"text": media.hear_raw(raw)})
             body = json.loads(raw) if raw else {}
@@ -1159,7 +1166,15 @@ class Handler(BaseHTTPRequestHandler):
         if call == ("GET", "power"):
             return self.reply(power.status())
         if call == ("GET", "term"):
-            return self.reply(power.TERM.since(int(query.get("at") or 0)))
+            return self.reply(power.term(query.get("id")).since(int(query.get("at") or 0)))
+        if call == ("GET", "browser-tabs"):
+            return self.reply(browser.tabs())
+        if call == ("GET", "browser-view"):
+            return self.reply(browser.view(), kind="image/jpeg")
+        if call == ("GET", "bot-stats"):
+            return self.reply(customers.stats(query.get("days") or 7))
+        if call == ("POST", "restart"):
+            return self.reply(updater.restart())
         if call == ("GET", "usage"):
             return self.reply(power.usage(query.get("days") or 7))
         if call == ("GET", "machine"):
@@ -1363,6 +1378,12 @@ def open_window():
             if base and os.path.exists(os.path.join(base, exe)):
                 return subprocess.Popen([os.path.join(base, exe), "--app=" + URL])
     return os.startfile(URL)
+
+
+def leave():
+    for t in power.TERMS.values():
+        t.stop()
+    os._exit(0)
 
 
 def main():

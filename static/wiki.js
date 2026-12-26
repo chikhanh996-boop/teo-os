@@ -96,6 +96,11 @@ function notePage(note, notes, add) {
     // md() đã thoát HTML nên tên trong [[...]] ở đây an toàn để đặt vào thẻ.
     content = el("div", { className: "page", innerHTML: md(note.body).replace(/\[\[([^\[\]|#\n<]+)(?:[|#]([^\[\]\n<]*))?\]\]/g, (_, t, shown) => `<button type="button" class="link" data-to="${t}">${shown || t}</button>`) });
     content.querySelectorAll(".box").forEach((b, i) => { b.disabled = false; b.ariaLabel = "Đánh dấu xong"; b.onchange = () => tickNote(note.id, i, boxes(note.body)[i]?.line).finally(() => show("notes")); });
+    const fences = note.body.split(FENCE).filter(p => p.startsWith("```"));
+    content.querySelectorAll("pre").forEach((pre, i) => {
+      const m = fences[i]?.match(/^```(dataview|tasks)\s*\n([\s\S]*?)(?:```)?$/);
+      if (m) pre.replaceWith(queryBlock(m[1], m[2], notes));
+    });
     content.querySelectorAll(".link").forEach(b => {
       const to = byTitle.get(plain(b.dataset.to));
       if (!to) b.classList.add("late");
@@ -110,8 +115,31 @@ function notePage(note, notes, add) {
     mini("trash-2", "Xoá ghi chú", async () => { if (await remove(path, `ghi chú "${note.title}"`)) { state.note = null; noteHome(); } })),
   el("div", { className: "nr-doc" + (editing ? " edit" : "") }, content,
     editing && el("div", { className: "dim" }, "Tự lưu khi bạn bấm ra ngoài ô."),
+    editing && el("details", { className: "dim" }, el("summary", {}, "Chèn danh sách tự cập nhật"), el("p", {}, "Dán một khối như dưới đây, bấm Xem là ra kết quả từ mọi ghi chú trong kho."),
+      el("pre", {}, "```tasks\nnot done\nhas due date\nsort by due\nlimit 20\n```\n\n```dataview\nTABLE status AS \"Tình trạng\", tags\nFROM #du-an\nWHERE status != \"xong\"\nSORT file.name ASC\n```"),
+      el("p", {}, "Cột lấy từ phần đầu ghi chú, viết giữa hai dòng ---, ví dụ: status: đang quay. Dấu cho việc: 📅 hạn, ⏳ dự định, 🛫 bắt đầu, ⏫ ưu tiên cao, 🔽 ưu tiên thấp.")),
     note.origin && el("div", { className: "dim" }, "Viết từ: " + note.origin),
     back.length > 0 && el("div", { className: "row" }, el("span", { className: "dim" }, "Được nhắc tới trong:"), back.slice(0, 20).map(n => btn(n.title, () => openNote(n.id), "br-chip"))))];
+}
+
+// Khối ```dataview hoặc ```tasks: thay chữ bằng kết quả lọc sống.
+function queryBlock(lang, text, notes) {
+  const jump = n => btn(n.title, () => openNote(n.id), "br-chip");
+  let r;
+  try { r = Query.run(lang, text, notes); } catch (e) { return el("div", { className: "nq" }, el("p", { className: "late" }, "Khối lọc chưa đúng: " + e.message), el("pre", {}, text)); }
+  const task = t => {
+    const box = el("input", { type: "checkbox", className: "box", checked: t.completed, ariaLabel: t.text });
+    box.onchange = () => tickNote(t.note.id, t.i, t.line).finally(() => show("notes"));
+    const late = !t.completed && t.due && t.due < Query.today();
+    return el("div", { className: "tt-row" }, el("label", { className: "grow" }, box, el("span", {}, t.text)), late && el("span", { className: "late" }, "Quá hạn"), jump(t.note));
+  };
+  const cell = v => Array.isArray(v) ? v.join(", ") : v ?? "";
+  return el("div", { className: "nq" }, r.odd?.length > 0 && el("p", { className: "late" }, "Bỏ qua dòng chưa hỗ trợ: " + r.odd.join("; ")),
+    !r.rows.length ? el("p", { className: "dim" }, "Không có kết quả nào.")
+      : r.kind === "TASK" ? el("div", { className: "tt-list" }, r.rows.map(task))
+      : r.kind === "LIST" ? el("ul", {}, r.rows.map(p => el("li", {}, jump(p.note))))
+      : el("div", { className: "scroll" }, el("table", {}, el("tr", {}, !r.bare && el("th", {}, "Ghi chú"), r.cols.map(c => el("th", {}, c[1]))),
+        r.rows.map(p => el("tr", {}, !r.bare && el("td", {}, jump(p.note)), r.cols.map(c => el("td", {}, cell(p[c[0]]))))))));
 }
 
 // ---------- Ô đánh dấu trong ghi chú ----------

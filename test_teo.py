@@ -8,7 +8,9 @@ import json
 import os
 import queue
 import re
+import shutil
 import struct
+import subprocess
 import tempfile
 import threading
 import time
@@ -35,6 +37,7 @@ import knowledge  # noqa: E402
 import media  # noqa: E402
 import power  # noqa: E402
 import store  # noqa: E402
+import updater  # noqa: E402
 
 (app.DATA / "files").mkdir()
 # Dựng bảng kiểu bản đầu rồi nâng cấp, y như máy đang có dữ liệu cũ.
@@ -1096,6 +1099,27 @@ class Customers(unittest.TestCase):
         time.sleep(0.3)
         self.assertEqual(self.sent(), ["Người nói"])
 
+    def test_duty_hours_and_stats(self):
+        at = lambda t: datetime.strptime(t, "%H:%M")
+        for hours, now, want in (("", "03:00", True), ("08:00-22:00", "08:00", True), ("08:00-22:00", "22:00", False), ("20:00-06:00", "23:30", True), ("20:00-06:00", "12:00", False)):
+            self.assertEqual(customers.on_duty(hours, at(now)), want, (hours, now))
+        with self.assertRaises(ValueError):
+            self.bot(on=False, hours="8h-22h")
+        self.brain("Dạ")
+        soon = datetime.now() + timedelta(hours=2)
+        id_ = self.bot(hours=f"{soon:%H:%M}-{soon + timedelta(hours=1):%H:%M}")
+        self.say("một")
+        self.wait(lambda: self.customer() and self.customer()["waiting"])
+        self.assertIn("ngoài giờ", self.customer()["waiting"])
+        self.assertEqual(self.sent(), [])
+        customers.handle("bot", {"id": id_, "hours": ""})
+        self.act("seen")
+        self.say("hai")
+        self.wait(self.sent)
+        s = customers.stats(7)
+        self.assertEqual((s["people"], s["customer"], s["ai"], len(s["days"]), s["days"][-1][1], sum(s["hours"])), (1, 2, 1, 7, 2, 2))
+        self.assertEqual(s["bots"][0]["customer"], 2)
+
     def test_limits_and_errors(self):
         def broken(*_):
             raise app.BrainError("hết lượt")
@@ -1651,15 +1675,15 @@ class Power(unittest.TestCase):
         self.assertTrue(app.one("SELECT id FROM notes WHERE title='sau sao lưu'"))
 
     def test_terminal(self):
-        power.TERM.send("Write-Output ('tiếng ' + 'Việt')")
+        power.term(1).send("Write-Output ('tiếng ' + 'Việt')")
         try:
             for _ in range(60):
-                if "tiếng Việt" in power.TERM.since(0)["text"]:
+                if "tiếng Việt" in power.term(1).since(0)["text"]:
                     break
                 time.sleep(0.2)
-            self.assertIn("tiếng Việt", power.TERM.since(0)["text"])
+            self.assertIn("tiếng Việt", power.term(1).since(0)["text"])
         finally:
-            power.TERM.stop()
+            power.term(1).stop()
 
     def test_blocks_home_pages(self):
         for url in ("http://127.0.0.1:7788/", "http://localhost/", "file:///C:/x", "chrome://settings"):
@@ -2334,6 +2358,44 @@ def register(ctx):
         finally:
             connect.Program.__init__ = real
             connect.delete(conn)
+
+
+class Update(unittest.TestCase):
+    def pack(self, **files):
+        out = io.BytesIO()
+        with zipfile.ZipFile(out, "w") as z:
+            for name, text in files.items():
+                z.writestr(name, text)
+        return out.getvalue()
+
+    def test_zip_replaces_code_only(self):
+        good = {"teo-os-main/app.py": 'APP = "teo-os"\n', "teo-os-main/static/index.html": "moi", "teo-os-main/data/teo.db": "PHA", "teo-os-main/.git/config": "x"}
+        old = app.ROOT
+        with tempfile.TemporaryDirectory() as d:
+            app.ROOT = Path(d)
+            try:
+                (app.ROOT / "app.py").write_text("cu")
+                (app.ROOT / "data").mkdir()
+                (app.ROOT / "data/teo.db").write_text("cua toi")
+                for bad in ({"a.txt": "x"}, {**good, "teo-os-main/../../x.py": "1"}, {**good, "teo-os-main/x.py": "def ("}, {"app.py": "khac", "static/index.html": ""}):
+                    with self.assertRaises(ValueError):
+                        updater.install(self.pack(**bad))
+                with self.assertRaises(ValueError):
+                    updater.install(b"khong phai zip")
+                self.assertEqual((app.ROOT / "app.py").read_text(), "cu")
+                self.assertEqual(updater.install(self.pack(**good)), {"changed": 2, "libs": False})
+                self.assertEqual((app.ROOT / "data/teo.db").read_text(), "cua toi")
+                self.assertFalse((app.ROOT / ".git").exists())
+                self.assertEqual(updater.install(self.pack(**good))["changed"], 0)
+                self.assertTrue(any(p.read_text() == "cu" for p in (app.DATA / "backup-code").rglob("app.py")))
+            finally:
+                app.ROOT = old
+
+    @unittest.skipUnless(shutil.which("node"), "cần node")
+    def test_note_queries(self):
+        r = subprocess.run(["node", "test_query.js"], cwd=app.ROOT, capture_output=True, text=True, encoding="utf-8", timeout=60)
+        self.assertEqual((r.returncode, r.stdout.strip()), (0, "xong"), r.stderr)
+
 
 
 if __name__ == "__main__":

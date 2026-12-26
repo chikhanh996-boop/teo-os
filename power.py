@@ -30,7 +30,7 @@ CREATE TABLE IF NOT EXISTS tokens(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEX
 CREATE TABLE IF NOT EXISTS usage(id INTEGER PRIMARY KEY, day TEXT NOT NULL, source TEXT, brain TEXT, model TEXT, tin INTEGER, tout INTEGER);
 CREATE INDEX IF NOT EXISTS usage_day ON usage(day);
 """
-LOCAL_ONLY = {"power", "approve", "plugin", "term", "token", "restore", "backups", "browser"}
+LOCAL_ONLY = {"power", "approve", "plugin", "term", "token", "restore", "backups", "browser", "browser-act", "browser-view", "browser-tabs"}
 OPS = ("search_web", "run", "browser", "computer", "plugin")
 SWITCHES = {"run": "chạy lệnh", "browser": "trình duyệt", "computer": "điều khiển máy"}
 PENDING = {}  # thẻ đang chờ người dùng bấm
@@ -403,7 +403,14 @@ class Term:
             return {"at": self.start + len(self.text), "text": self.text[max(0, at - self.start):], "alive": self.alive()}
 
 
-TERM = Term()
+TERMS = {}  # số cửa sổ -> Term
+
+
+def term(n):
+    n = int(n or 1)
+    if not 1 <= n <= 6:
+        raise ValueError("Mở được nhiều nhất 6 cửa sổ")
+    return TERMS.setdefault(n, Term())
 
 
 # ---------- API và webhook ----------
@@ -524,9 +531,12 @@ def handle(name, body):
                 shutil.rmtree(plugin_dir() / p["name"])
     elif name == "term":
         if body["do"] == "send":
-            TERM.send(str(body["line"]))
+            term(body.get("id")).send(str(body["line"]))
+        elif body["do"] == "close":
+            term(body.get("id")).stop()
+            TERMS.pop(int(body.get("id") or 1), None)
         else:
-            TERM.stop()
+            term(body.get("id")).stop()
     elif name == "token":
         if body.get("delete"):
             with app.db() as con:
@@ -543,6 +553,10 @@ def handle(name, body):
         return restore(body["name"])
     elif name == "browser":
         browser.start()
+    elif name == "browser-act":
+        if not switched("browser"):
+            raise ValueError("Trình duyệt đang tắt")
+        browser.hand(body)
     return {"ok": True}
 
 

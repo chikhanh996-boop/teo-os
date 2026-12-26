@@ -18,8 +18,9 @@ Vào **Hệ thống > Models**. Mỗi người dùng tài khoản hoặc key c�
 - **Có gói Claude trả phí**: cài Claude Code, đăng nhập một lần, rồi chọn thẻ Claude.
 
 ## Cập nhật
+Tải ZIP mới từ repo này, rồi trong Tèo vào **Cài đặt > Cập nhật**, chọn file ZIP và bấm **Cập nhật**. Dữ liệu trong thư mục `data` được giữ nguyên. **Đừng xoá và đừng gửi thư mục `data` cho ai.**
 
-Tải ZIP mới, tắt Tèo (khởi động lại máy là chắc nhất), rồi chép đè lên thư mục cũ. Thư mục `data` là dữ liệu của bạn, không nằm trong bản tải về nên không bị đè. **Đừng xoá và đừng gửi thư mục `data` cho ai.**
+Bản cũ chưa có mục Cập nhật thì đóng Tèo, giải nén ZIP mới đè lên thư mục cũ rồi chạy lại `CAI-DAT.cmd`.
 
 ## Không có sẵn trên máy mới
 

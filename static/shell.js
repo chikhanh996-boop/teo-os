@@ -7,7 +7,7 @@ const PAGES = {
   film: { name: "Phim", icon: "play", bare: true, tabs: [["Phim", "film"]] },
   crew: { name: "Cộng sự", icon: "bot", bare: true, tabs: [["Cộng sự", "crew", { crewTab: "roles" }], ["Quy trình", "crew", { crewTab: "flows" }]] },
   team: { name: "Team", icon: "users", bare: true, tabs: [["Team", "crew", { crewTab: "teams" }]] },
-  customers: { name: "Chatbot", icon: "messages-square", tabs: [["Hội thoại", "customers", { botTab: "inbox" }], ["Bot", "customers", { botTab: "bots" }]] },
+  customers: { name: "Chatbot", icon: "messages-square", tabs: [["Hội thoại", "customers", { botTab: "inbox" }], ["Bot", "customers", { botTab: "bots" }], ["Thống kê", "customers", { botTab: "stats" }]] },
   notes: { name: "Nơ-ron", icon: "brain-cog", bare: true, tabs: [["Đồ thị", "notes", { noteTab: "graph" }], ["Ghi chú", "notes", { noteTab: "list" }], ["Việc trong ghi chú", "notes", { noteTab: "todo" }], ["Các kho", "notes", { noteTab: "vaults" }]] },
   files: { name: "Tệp tin", icon: "folder", tabs: [["Tệp tin", "files"]] },
   learn: { name: "Tự học", icon: "lightbulb", tabs: [["Tự học", "notes", { noteTab: "learn" }], ["Trí nhớ", "mind"], ["GitHub", "notes", { noteTab: "github" }]] },
@@ -21,7 +21,7 @@ const PAGES = {
   api: { name: "Webhook & API", icon: "webhook", tabs: [["Webhook", "power", { powerTab: "api", apiKind: "hook" }], ["Token API", "power", { powerTab: "api", apiKind: "api" }]] },
   models: { name: "Models", icon: "cpu", tabs: [["Cloud Model", "settings", { modelTab: "cloud" }, "globe"], ["Local Model", "settings", { modelTab: "local" }, "cpu"]] },
   machine: { name: "Tài nguyên máy", icon: "gauge", tabs: [["Tổng quan", "machine", { machineTab: "all" }], ["Ổ lưu trữ", "machine", { machineTab: "disks" }]] },
-  settings: { name: "Cài đặt", icon: "settings", tabs: [["Chung", "general"], ["Giọng nói", "voice"], ["Mức dùng", "power", { powerTab: "usage" }], ["Sao lưu", "power", { powerTab: "backup" }], ["Thùng rác", "bin"]] },
+  settings: { name: "Cài đặt", icon: "settings", tabs: [["Chung", "general"], ["Giọng nói", "voice"], ["Mức dùng", "power", { powerTab: "usage" }], ["Sao lưu", "power", { powerTab: "backup" }], ["Cập nhật", "power", { powerTab: "update" }], ["Thùng rác", "bin"]] },
   account: { name: "Tài khoản", icon: "circle-user", tabs: [["Tài khoản", "phone"], ["Bảo mật", "security"]] },
 };
 const MENU = [["Làm việc", "square-kanban", ["tasks", "film", "crew", "team", "customers"]], ["Bộ não", "brain", ["notes", "files", "learn"]],

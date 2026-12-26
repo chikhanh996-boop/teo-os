@@ -129,6 +129,9 @@ class CustomerBot(Bot):
         if today - datetime.fromisoformat(new[-1]["created"]) > OLD:
             done(id_, upto)
             return flag(id_, "Khách nhắn lúc Tèo tắt, đã quá lâu để bot tự trả lời")
+        if not on_duty(bot["hours"], today):
+            done(id_, upto)
+            return flag(id_, f"Khách nhắn ngoài giờ bot trực ({bot['hours']})")
         count = "SELECT COUNT(*) AS n FROM talks t JOIN customers c ON c.id=t.customer_id WHERE t.who='ai' AND t.created>=? AND "
         if (app.one(count + "c.id=?", f"{today - timedelta(hours=1):%Y-%m-%dT%H:%M}", id_)["n"] >= PER_HOUR
                 or app.one(count + "c.bot_id=?", f"{today:%Y-%m-%d}", self.id)["n"] >= bot["max_day"]):
@@ -401,6 +404,28 @@ def people(q="", bot=""):
                     "ORDER BY c.waiting='', c.last DESC LIMIT 100", bot, bot, q, *[like] * 6)
 
 
+def on_duty(hours, now):
+    """hours dạng 08:00-22:00, qua nửa đêm cũng được; trống là trực cả ngày."""
+    if not hours:
+        return True
+    (start, end), at = hours.split("-"), f"{now:%H:%M}"
+    return start <= at < end if start < end else at >= start or at < end
+
+
+def stats(days):
+    days = max(1, min(int(days), 365))
+    first = datetime.now() - timedelta(days=days - 1)
+    since = f"{first:%Y-%m-%d}"
+    told = app.rows("SELECT c.bot_id AS bot, substr(t.created,1,10) AS day, substr(t.created,12,2) AS hour, t.who, COUNT(*) AS n FROM talks t JOIN customers c ON c.id=t.customer_id WHERE t.created>=? GROUP BY 1,2,3,4", since)
+    seen = {r["bot"]: r["n"] for r in app.rows("SELECT c.bot_id AS bot, COUNT(DISTINCT c.id) AS n FROM talks t JOIN customers c ON c.id=t.customer_id WHERE t.who='customer' AND t.created>=? GROUP BY 1", since)}
+    count = lambda **want: sum(r["n"] for r in told if all(r[k] == v for k, v in want.items()))
+    dates = [f"{first + timedelta(days=i):%Y-%m-%d}" for i in range(days)]
+    return {"people": sum(seen.values()), "customer": count(who="customer"), "ai": count(who="ai"), "you": count(who="you"),
+            "days": [[d, count(day=d, who="customer")] for d in dates], "hours": [count(hour=f"{h:02}", who="customer") for h in range(24)],
+            "bots": [{"name": b["name"], "people": seen.get(b["id"], 0), **{w: count(bot=b["id"], who=w) for w in ("customer", "ai", "you")},
+                      "waiting": app.one("SELECT COUNT(*) AS n FROM customers WHERE bot_id=? AND waiting!=''", b["id"])["n"]} for b in app.rows("SELECT id,name FROM bots ORDER BY id")]}
+
+
 def save_bot(body):
     id_ = int(body["id"]) if body.get("id") else None
     old = app.one("SELECT * FROM bots WHERE id=?", id_) if id_ else None
@@ -413,6 +438,10 @@ def save_bot(body):
         raise ValueError("Không có bộ não này")
     if "role_id" in body:
         v["role_id"] = int(body["role_id"]) if body["role_id"] else None
+    if "hours" in body:
+        v["hours"] = str(body["hours"]).replace(" ", "")
+        if v["hours"] and not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d-([01]\d|2[0-3]):[0-5]\d", v["hours"]):
+            raise ValueError("Giờ trực viết như 08:00-22:00, hoặc để trống là trực cả ngày")
     if "max_day" in body:
         v["max_day"] = max(1, min(int(body["max_day"]), 5000))
     channel = old["channel"] if old else body["channel"]

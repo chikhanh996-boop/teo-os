@@ -35,7 +35,7 @@ async function viewCustomers() {
   clearTimeout(viewCustomers.timer);
   viewCustomers.refresh = null;
   const list = await get("bots");
-  const body = await (state.botTab === "inbox" ? inboxTab(list) : botsTab(list));
+  const body = await (state.botTab === "inbox" ? inboxTab(list) : state.botTab === "stats" ? botStats() : botsTab(list));
   if (state.view !== "customers") return;
   main.replaceChildren(...body);
   viewCustomers.refresh?.();
@@ -159,6 +159,23 @@ async function botsTab(list) {
     !LOCAL && el("p", { className: "dim" }, "Bot chỉ tạo và đổi được khi ngồi trước máy tính."))];
 }
 
+// ---------- Thống kê ----------
+async function botStats() {
+  const s = await get("bot-stats?days=" + (state.botDays || 7)), top = Math.max(1, ...s.days.map(d => d[1])), rush = Math.max(1, ...s.hours), said = s.ai + s.you;
+  const pick = options([[7, "7 ngày"], [30, "30 ngày"], [90, "3 tháng"]], state.botDays || 7);
+  pick.ariaLabel = "Khoảng thời gian";
+  pick.onchange = () => { state.botDays = pick.value; show("customers"); };
+  const tile = (label, value, note) => el("div", { className: "tile" }, el("small", {}, label), el("b", {}, String(value)), el("div", { className: "dim" }, note));
+  const chart = (rows, max, label) => el("div", { className: "chart", role: "img", ariaLabel: label }, rows.map(([name, v]) => el("i", { title: `${name}: ${v} tin`, style: `height:${v / max * 100}%` })));
+  const card = (title, ...kids) => el("div", { className: "card set" }, el("div", { className: "set-h" }, el("b", {}, title)), ...kids);
+  return [el("div", { className: "sys" }, el("div", { className: "bar-h row" }, el("h2", {}, "Thống kê chatbot"), pick),
+    el("div", { className: "tiles" }, tile("Khách đã nhắn", s.people, s.customer + " tin từ khách"), tile("Bot trả lời", s.ai, "câu"), tile("Bạn trả lời", s.you, "câu"), tile("Bot tự lo", said ? Math.round(s.ai * 100 / said) + "%" : "Chưa có", "trên tổng số câu trả lời")),
+    s.customer ? [card("Tin của khách theo ngày", chart(s.days, top, "Tin theo ngày"), el("div", { className: "chart-x" }, el("span", {}, s.days[0][0]), el("span", {}, s.days.at(-1)[0]))),
+      card("Khách hay nhắn lúc mấy giờ", chart(s.hours.map((v, h) => [h + " giờ", v]), rush, "Tin theo giờ"), el("div", { className: "chart-x" }, el("span", {}, "0 giờ"), el("span", {}, "23 giờ")))] : el("p", { className: "none" }, "Chưa có khách nào nhắn trong khoảng này."),
+    s.bots.length > 0 && card("Từng bot", el("div", { className: "scroll" }, el("table", {}, el("tr", {}, ["Bot", "Khách", "Tin khách", "Bot trả lời", "Bạn trả lời", "Đang cần bạn"].map(h => el("th", {}, h))),
+      s.bots.map(b => el("tr", {}, [b.name, b.people, b.customer, b.ai, b.you, b.waiting].map(v => el("td", {}, String(v)))))))))];
+}
+
 function newBot() {
   const name = el("input", { required: true, placeholder: "Ví dụ: Lan, tư vấn viên" }), channel = options(KINDS, "zalo");
   const token = el("input", { type: "password", autocomplete: "off", required: true, placeholder: "Dán token vào đây" }), steps = el("div"), tokenRow = field("Token", token);
@@ -185,7 +202,7 @@ function botCard(b, lists) {
   const save = body => post("bot", { id: b.id, ...body });
   const input = (key, props) => el("input", { value: b[key], ...props }), area = (key, rows, placeholder) => el("textarea", { value: b[key], rows, placeholder });
   const f = { name: input("name"), prompt: area("prompt", 4, "Cách xưng hô, giọng điệu, điều nên và không nên nói"), facts: area("facts", 7, "Giá, giờ mở cửa, địa chỉ, phí giao hàng, câu hay gặp... Có thể dán nguyên bảng giá."),
-    docs: input("docs"), role_id: options(lists.roles, b.role_id ?? ""), brain: options(lists.brains, b.brain), model: input("model", { placeholder: "Để trống là model đã chọn" }), max_day: input("max_day", { type: "number", min: 1, max: 5000 }) };
+    docs: input("docs"), role_id: options(lists.roles, b.role_id ?? ""), brain: options(lists.brains, b.brain), model: input("model", { placeholder: "Để trống là model đã chọn" }), max_day: input("max_day", { type: "number", min: 1, max: 5000 }), hours: input("hours", { placeholder: "08:00-22:00, để trống là cả ngày", pattern: "[0-2][0-9]:[0-5][0-9]-[0-2][0-9]:[0-5][0-9]" }) };
   const store = el("button", { type: "button", className: "go", onclick: async () => {
     await busy(store, "Đang lưu...", () => save(Object.fromEntries(Object.entries(f).map(([k, i]) => [k, i.value]))));
     toast("Đã lưu, bot dùng ngay từ câu sau");
@@ -220,7 +237,7 @@ function botCard(b, lists) {
     lkHead("Hỏi thử", "không gửi cho ai"), log, test,
     LOCAL && [lkHead("Cài đặt bot"), field("Tên bot", f.name), field("Cách trả lời", f.prompt), field("Thông tin bot được nói với khách", f.facts),
       field("Thư mục tài liệu (nằm trong thư mục làm việc của Tèo, khách hỏi gì bot cũng có thể nói ra)", f.docs),
-      el("div", { className: "grid" }, field("Đóng vai trợ lý", f.role_id), field("Bộ não", f.brain), field("Model", f.model), field("Số câu tối đa mỗi ngày", f.max_day)),
+      el("div", { className: "grid" }, field("Đóng vai trợ lý", f.role_id), field("Bộ não", f.brain), field("Model", f.model), field("Số câu tối đa mỗi ngày", f.max_day), field("Giờ bot trực (ngoài giờ thì chuyển cho bạn)", f.hours)),
       el("div", { className: "lk-foot" }, store),
       lkHead("Token và xoá bot"),
       MARKET[b.channel] ? el("details", {}, el("summary", {}, "Đăng nhập lại shop"), relogin.node, el("div", { className: "row" }, btn("Lưu đăng nhập mới", async () => { await save({ fields: relogin.values() }); show("customers"); }, "go")))

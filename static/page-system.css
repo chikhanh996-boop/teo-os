@@ -90,6 +90,16 @@
 .tm-in input{flex:1;margin:0;font-family:"SF Mono","Fira Code",Consolas,monospace;font-size:14px}
 .tm-ps{font-family:Consolas,monospace;font-weight:700;color:var(--accent-ink)}
 .tm-tip{padding:0 16px 9px;font-size:13px;color:var(--text3);flex:none}
+.brw-live{flex:1;min-height:0;display:flex;flex-direction:column}
+.brw-tabs,.brw-url{padding:6px 12px;border-bottom:1px solid var(--hairline);flex:none}
+.brw-tabs{overflow-x:auto;flex-wrap:nowrap}
+.brw-tab{display:inline-flex;border-radius:8px;flex:none}
+.brw-tab.on{background:var(--accent-wash)}
+.brw-url{flex-wrap:nowrap}
+.brw-url input{flex:1;min-width:0;margin:0}
+.brw-live>p{margin:0;padding:0 14px}
+.brw-view{flex:1;min-height:0;overflow:auto;background:var(--bg)}
+.brw-pic{display:block;width:100%;cursor:default;outline-offset:-2px}
 .brw-bar{min-height:56px}
 .brw-bar .check{margin:0}
 .brw-mid{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:24px;background:var(--bg);text-align:center}
@@ -161,3 +171,6 @@
 .line{padding:10px 12px}
 .me img{width:64px;height:64px}
 }
+.nq{margin:10px 0}.nq .tt-row{align-items:center}.nq td,.nq th{text-align:left;padding:6px 12px 6px 0}
+.sys>.bar-h{margin-bottom:12px}
+.sys .chart i{max-width:none}

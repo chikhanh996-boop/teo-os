@@ -244,3 +244,54 @@ def run(a, seen):
                 tab.settle()
     with top() as tab:  # bấm link có thể mở tab mới
         return page(tab, a.get("start"))
+
+
+# ---------- Người dùng tự xem và bấm ngay trong trang Trình duyệt ----------
+KEYS = {"Enter": 13, "Backspace": 8, "Tab": 9, "Escape": 27, "Delete": 46, "ArrowLeft": 37, "ArrowUp": 38, "ArrowRight": 39, "ArrowDown": 40, "Home": 36, "End": 35, "PageUp": 33, "PageDown": 34}
+
+
+def tabs():
+    if not running():
+        return []
+    return [{"id": p["id"], "title": p["title"] or p["url"], "url": p["url"]} for p in http("/json/list") if p["type"] == "page" and not p["url"].startswith(("devtools:", "chrome-extension:"))]
+
+
+def view():
+    with top() as tab:
+        return base64.b64decode(tab.send("Page.captureScreenshot", format="jpeg", quality=65)["data"])
+
+
+def hand(a):
+    """Thao tác do chính người dùng làm, nên không hỏi phép và gõ được cả ô mật khẩu."""
+    do = a.get("do")
+    if do in ("tab", "close"):
+        if a["id"] not in [t["id"] for t in tabs()]:
+            raise ValueError("Tab này đã đóng")
+        with contextlib.suppress(ValueError):  # Chrome trả lời bằng chữ thường, không phải JSON
+            http(f"/json/{'activate' if do == 'tab' else 'close'}/{a['id']}")
+        return
+    if do == "new":
+        http("/json/new?about:blank", "PUT")
+        return
+    with top() as tab:
+        if do == "open":
+            text = str(a["url"]).strip()
+            url = text if text.startswith(("http://", "https://")) else "https://" + text if "." in text and " " not in text else "https://www.google.com/search?q=" + urllib.parse.quote(text)
+            tab.send("Page.navigate", url=url)
+        elif do in ("back", "forward", "reload"):
+            tab.js({"back": "history.back()", "forward": "history.forward()", "reload": "location.reload()"}[do])
+        elif do in ("click", "scroll"):
+            w, h = tab.js("[innerWidth,innerHeight]")
+            spot = {"x": min(max(float(a["x"]), 0), 1) * w, "y": min(max(float(a["y"]), 0), 1) * h}
+            if do == "scroll":
+                tab.send("Input.dispatchMouseEvent", type="mouseWheel", deltaX=0, deltaY=max(-2000, min(float(a["by"]), 2000)), **spot)
+            else:
+                for kind in ("mousePressed", "mouseReleased"):
+                    tab.send("Input.dispatchMouseEvent", type=kind, button="left", clickCount=1, **spot)
+        elif do == "text":
+            tab.send("Input.insertText", text=str(a["text"])[:20_000])
+        elif do == "key" and a["key"] in KEYS:
+            for kind in ("keyDown", "keyUp"):
+                tab.send("Input.dispatchKeyEvent", type=kind, key=a["key"], code=a["key"], windowsVirtualKeyCode=KEYS[a["key"]], **({"text": "\r"} if a["key"] == "Enter" and kind == "keyDown" else {}))
+        else:
+            raise ValueError("Không có thao tác này")
