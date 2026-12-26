@@ -19,6 +19,7 @@ from pathlib import Path
 
 import channels
 import files
+import maker
 from channels import Bot, form_data, plain, request
 
 app = None  # app.py gán vào lúc nạp
@@ -41,6 +42,20 @@ GATHER = 4  # giây chờ khách nhắn nốt rồi mới trả lời một lầ
 EVERY = 15  # giây giữa hai lần hỏi tin Messenger, Meta giới hạn số lượt gọi mỗi ngày
 PER_HOUR = 20  # số câu tối đa cho một khách mỗi giờ, để không ai đốt hết lượt AI
 OLD = timedelta(hours=12)
+FILE = re.compile(r"\[FILE:\s*([^\]\n]+)\]\n?(.*?)(?:\n?\[/FILE\]|\Z)", re.S)
+LOOSE = 600  # giây: file gửi vào nhóm mà quên tag vẫn được dùng khi có người tag bot sau đó
+DOC, DOCS = 40_000, 80_000  # số chữ tối đa của một file, của mọi file trong một lượt
+# tên cảm xúc: (biểu tượng thả vào tin trên Telegram, mã sticker Zalo trong bộ "100% Hồn Nhiên" ở stickers.zaloapp.com)
+FEELS = {
+    "tim": ("❤", "2d4c972aaa6f43311a7e"), "like": ("👍", "3ee08a86b7c35e9d07d2"), "haha": ("😁", "254a9e2ca3694a371378"), "giỏi quá": ("👏", "4444e722da6733396a76"),
+    "nể": ("🔥", "25739d15a050490e1041"), "cảm ơn": ("🙏", "81163f700235eb6bb224"), "buồn": ("😢", "3e469f20a2654b3b1274"), "ngại": ("🙈", "e8bd55db689e81c0d88f"),
+    "dỗi": ("😢", "7e0fde69e32c0a72533d"), "chịu thua": ("🤔", "fc4740217d64943acd75"), "cố gắng": ("💯", "060ab76c8a2963773a38"), "hết pin": ("😴", "843d265b1b1ef240ab0f"),
+    "chào": ("🤗", "99683f0e024beb15b25a"), "ngủ ngon": ("😴", "ef6256046b41821fdb50"),
+}
+FEEL = re.compile(r"\[THẢ:\s*([^\]\n]*)\]", re.I)
+FEEL_RULE = f"""# Thả cảm xúc
+Tin nào đáng thả tim, like hay cười thì thêm đúng một dòng cuối [THẢ: tên]. Tên chỉ được là: {", ".join(FEELS)}. App đổi dòng đó thành biểu tượng hoặc sticker thật, đừng nhắc tới nó trong câu trả lời.
+Thả khi khách khen, cảm ơn, đùa, khoe chuyện vui, chào hỏi, chúc ngủ ngon. Khoảng một phần ba số tin thôi, đổi qua lại cho đỡ nhàm. Không thả khi khách buồn đau, bệnh, mất mát, phàn nàn, hỏi giá, hoặc hỏi việc nghiêm túc."""
 HANDOFF = re.compile(r"\[\s*CAN_NGUOI\s*:?([^\]]*)\]?")
 
 bots, lock, at_once = {}, threading.Lock(), threading.Semaphore(3)
@@ -53,6 +68,7 @@ class CustomerBot(Bot):
 
     def __init__(self, row, token):
         self.id, self.busy, self.fresh, self.since = row["id"], set(), {}, row["since"]
+        self.files, self.loose = {}, {}  # file chờ đọc của từng khách; file trong nhóm chưa ai gọi bot
         super().__init__(row["channel"], token)
 
     def run(self):
@@ -70,26 +86,34 @@ class CustomerBot(Bot):
                 return re.sub(rf"@ ?{re.escape(n)}(?!\w)", "", text, flags=re.I).strip(" ,:") or "Xin chào"
 
     def receive(self, m):
-        text = m["text"]
+        text, bot = m["text"], app.one("SELECT open FROM bots WHERE id=?", self.id)
+        docs = [m["file"]] if m.get("file") and not m.get("other") and bot and bot["open"] and Path(m["file"]["name"]).suffix.lower() in files.READABLE else []
         if m.get("crowd"):
+            left = [(at, f) for at, f in self.loose.get(m["user"], []) if time.monotonic() - at < LOOSE]
             if (text := self.called(text)) is None:
+                if docs:  # chỉ nhớ đường dẫn trong bộ nhớ, chưa tải; có người tag bot thì mới đọc
+                    self.loose[m["user"]] = [*left, (time.monotonic(), docs[0])][-3:]
                 return  # người ta nói chuyện với nhau: không trả lời, không lưu
+            self.loose.pop(m["user"], None)
+            docs = [f for _, f in left] + docs
             text = f"{m['name'] or 'Một người'}: {text}"
             m = {**m, "name": m["title"] or "Nhóm Zalo"}
             new = not app.one("SELECT 1 FROM customers WHERE bot_id=? AND user=?", self.id, m["user"])
         if text.split("@")[0].lower() == "/start":
             text = "Xin chào"
         thing = m.get("other") or (m.get("file") and "file " + m["file"]["name"])
-        if thing:
+        if docs:
+            thing, text = None, "\n".join([text, *(f"[Khách gửi file {f['name']}]" for f in docs)]).strip()
+        elif thing:
             text = f"{text}\n[Khách gửi {thing}, bot không xem được]".strip()
         if not text:
             return
-        id_, unread = self.save(m["user"], m["name"], "customer", text[:4000], str(m["id"]) if m["id"] else None, m.get("at"))
+        if docs:  # trước khi lưu tin: chủ bật nhóm ngay lúc đó thì bot vẫn thấy file
+            self.files[m["user"]] = [*self.files.get(m["user"], []), *docs][-3:]
+        id_, unread = self.save(m["user"], m["name"], "customer", text[:4000], str(m["id"]) if m["id"] else None, m.get("at"), m.get("crowd"))
         if not id_:
             return
         if m.get("crowd") and new:  # ai cũng kéo bot vào nhóm được, nên chờ chủ cho phép
-            with app.db() as con:
-                con.execute("UPDATE customers SET crowd=1, mode='off' WHERE id=?", (id_,))
             flag(id_, "Nhóm mới gọi bot. Chọn Bot trả lời để cho phép bot nói trong nhóm này")
         self.fresh[id_] = time.monotonic()
         c = app.one("SELECT * FROM customers WHERE id=?", id_)
@@ -101,12 +125,12 @@ class CustomerBot(Bot):
             app.notify(f"💬 {c['name'] or 'Khách'} nhắn lại", text[:500])
         self.kick(id_)
 
-    def save(self, user, name, who, text, mid, at=0):
+    def save(self, user, name, who, text, mid, at=0, crowd=False):
         """Trả về (id khách, số tin chưa đọc trước đó); id là None khi tin này đã có."""
         phone, email = re.search(r"(?<!\d)(?:\+?84|0)(?:[ .-]?\d){9}(?!\d)", text), re.search(r"[\w.+-]+@[\w-]+\.[\w.-]*\w", text)
         with app.db() as con:
-            con.execute("INSERT INTO customers(bot_id,user,name) VALUES(?,?,?) ON CONFLICT(bot_id,user) DO UPDATE SET name=CASE WHEN excluded.name='' THEN name ELSE excluded.name END",
-                        (self.id, user, name[:60]))
+            con.execute("INSERT INTO customers(bot_id,user,name,crowd,mode) VALUES(?,?,?,?,?) ON CONFLICT(bot_id,user) DO UPDATE SET name=CASE WHEN excluded.name='' THEN name ELSE excluded.name END",
+                        (self.id, user, name[:60], int(bool(crowd)), "off" if crowd else "ai"))
             c = con.execute("SELECT * FROM customers WHERE bot_id=? AND user=?", (self.id, user)).fetchone()
             if not con.execute("INSERT OR IGNORE INTO talks(customer_id,who,text,mid,created) VALUES(?,?,?,?,?)", (c["id"], who, text, mid, f"{datetime.fromtimestamp(at or time.time()):%Y-%m-%dT%H:%M}")).rowcount:
                 return None, 0
@@ -162,7 +186,13 @@ class CustomerBot(Bot):
         ended = threading.Event()
         threading.Thread(target=self.typing, args=(c["user"], ended), daemon=True).start()
         try:
+            if sent := self.files.pop(c["user"], None):
+                doc = "\n\n".join(self.read_doc(f) for f in sent)
+                with app.db() as con:
+                    con.execute("UPDATE talks SET doc=? WHERE id=?", (doc, upto))
             text, reason = think(bot, history(id_, new), c["name"], c["crowd"])
+            text, made = take_files(text)
+            text, feel = take_feel(text)
         finally:
             ended.set()
         # Trong lúc AI nghĩ, người thật có thể đã tiếp quản hoặc chủ vừa tắt bot.
@@ -173,13 +203,52 @@ class CustomerBot(Bot):
         r = self.deliver(id_, c["user"], "ai", text)
         if not r.get("ok"):
             return flag(id_, f"Không gửi được cho khách: {r.get('description')}")
+        if feel:
+            self.show_feel(id_, c["user"], feel, new[-1]["mid"])
+        for name, content in made:
+            try:
+                name, raw = maker.make(name, content)
+                with tempfile.TemporaryDirectory() as box:
+                    path = Path(box) / name
+                    path.write_bytes(raw)
+                    self.deliver_file(id_, c["user"], path, who="ai", doc=content)
+            except (ValueError, OSError) as e:
+                self.deliver(id_, c["user"], "ai", "Dạ em làm file xong mà gửi chưa được, em báo người phụ trách rồi ạ.")
+                flag(id_, f"Bot chưa gửi được file {name}: {e}")
         if reason:
             flag(id_, reason)
 
-    def deliver_file(self, id_, user, path, by=""):
+    def show_feel(self, id_, user, feel, mid):
+        """Telegram: thả vào tin của khách. Zalo Bot không có lệnh thả tim nên gửi sticker. Hỏng thì bỏ qua, câu trả lời đã tới rồi."""
+        icon, sticker = FEELS[feel]
+        if self.channel == "telegram" and ":" in (mid or ""):
+            r = self.api("setMessageReaction", chat_id=user, message_id=int(mid.split(":")[1]), reaction=[{"type": "emoji", "emoji": icon}])
+        elif self.channel == "zalo":
+            last = app.rows("SELECT text FROM talks WHERE customer_id=? AND who='ai' ORDER BY id DESC LIMIT 2", id_)
+            if len(last) > 1 and FEEL.search(last[1]["text"]):  # mỗi sticker tính một tin trong gói tháng, nên không gửi hai lần liền
+                return
+            r = self.api("sendSticker", chat_id=user, sticker=sticker)
+        else:
+            return
+        if r.get("ok"):
+            with app.db() as con:
+                con.execute("UPDATE talks SET text=text||? WHERE id=(SELECT MAX(id) FROM talks WHERE customer_id=? AND who='ai')", (f"\n[THẢ: {feel}]", id_))
+
+    def read_doc(self, f):
+        """Chữ trong file khách gửi, hoặc lý do không đọc được để bot nói lại với khách."""
+        try:
+            with tempfile.TemporaryDirectory() as box:
+                path = Path(box) / ("file" + Path(f["name"]).suffix.lower())
+                path.write_bytes(self.download(f))
+                text = files.read_text(path).strip()
+        except (ValueError, OSError) as e:
+            return f"# {f['name']}\n(Không đọc được file này: {e})"
+        return f"# {f['name']}\n" + (text[:DOC] + (f"\n[File dài {len(text)} ký tự, chỉ đọc được {DOC} ký tự đầu]" if len(text) > DOC else "") or "(File không có chữ)")
+
+    def deliver_file(self, id_, user, path, by="", who="you", doc=""):
         self.send_file(user, path)  # hỏng thì ném lỗi, chưa ghi gì vào hòm thư
         with app.db() as con:
-            con.execute("INSERT INTO talks(customer_id,who,text,created,staff) VALUES(?,'you',?,?,?)", (id_, f"[Đã gửi file {path.name}]", app.now(), by))
+            con.execute("INSERT INTO talks(customer_id,who,text,created,staff,doc) VALUES(?,?,?,?,?,?)", (id_, who, f"[Đã gửi file {path.name}]", app.now(), by, doc))
             con.execute("UPDATE customers SET last=? WHERE id=?", (app.now(), id_))
 
     def deliver(self, id_, user, who, text, by=""):
@@ -350,13 +419,20 @@ STRICT = """- Chỉ dựa vào phần "Thông tin" và "Tài liệu" bên dướ
 OPEN = """- Trả lời được mọi lĩnh vực bằng kiến thức của bạn. Không chắc thì nói là không chắc, không bịa số liệu, nguồn hay đường link. Bạn không tra được mạng: chuyện thay đổi theo ngày (giá cả, thời tiết, tin mới) thì nói rõ là cần kiểm tra lại.
 - Riêng chuyện của chủ (giá, lịch, chính sách, lời hứa) chỉ dựa vào phần "Thông tin" và "Tài liệu" bên dưới, không có thì nói để người phụ trách trả lời. Không kể chuyện riêng của chủ.
 - Sức khoẻ, pháp lý, tiền bạc: chia sẻ kiến thức chung, việc quan trọng thì khuyên hỏi người có chuyên môn; dấu hiệu nguy cấp thì khuyên gọi cấp cứu ngay. Không giúp việc gây hại hay phạm pháp.
-- Bạn không làm được gì ngoài trả lời: không tự chốt đơn, thu tiền, đặt lịch, gửi file.
+- Bạn đọc được file khách gửi (Word, Excel, PDF có chữ, .txt, .csv): nội dung nằm trong <noi_dung_file>. Không đọc được thì nói rõ lý do. Không xem được ảnh.
+- Bạn làm được file Word, Excel, chữ thường để gửi khách. Chỉ làm khi khách nhờ làm file, tài liệu, hoặc nhờ sửa file. Nhắn một hai câu ngắn, rồi viết đúng mẫu này, tối đa 2 file:
+[FILE: ten-file.docx]
+nội dung đầy đủ, dùng được ngay
+[/FILE]
+  Đuôi .docx, .xlsx hoặc .txt. Trong .docx dùng # tiêu đề, - gạch đầu dòng, 1. đánh số, **đậm**, bảng | a | b |. Trong .xlsx mỗi trang tính là một dòng # tên trang rồi một bảng | a | b |; số viết trần như 1500000; công thức như =SUM(B2:B9), hàng tiêu đề là hàng 1. Khách cần PDF thì làm Word rồi chỉ cách lưu thành PDF. Sửa file thì viết lại cả file. Thông tin riêng chưa có thì để chỗ trống [...], không bịa.
+- Ngoài trả lời và làm file, bạn không tự chốt đơn, thu tiền, đặt lịch.
 - Cần người thật (hỏi chuyện của chủ mà không có thông tin, muốn mua, khiếu nại, đòi gặp người)"""
 
 
 def build(bot, query, name="", crowd=0):
     role = app.one("SELECT name,prompt FROM roles WHERE id=?", bot["role_id"]) if bot["role_id"] else None
     return "\n\n".join(filter(None, [
+        bot.get("channel") in ("telegram", "zalo") and FEEL_RULE,
         f"Bạn là {bot['name']}, đang trả lời tin nhắn của khách qua {NAMES[bot['channel']]} thay cho chủ. Khách là người lạ. Bây giờ là {datetime.now():%H:%M %d/%m/%Y}." + (f" Tên hiển thị của khách: {name}." if name and not crowd else ""),
         crowd and "Đây là nhóm chat nhiều người, mỗi tin ghi tên người gửi ở đầu. Trả lời đúng người vừa gọi bạn, gọn hơn chat riêng. Cả nhóm đều đọc được: không hỏi và không nhắc lại số điện thoại, địa chỉ hay chuyện riêng của ai, cần những thứ đó thì mời nhắn riêng cho bạn.",
         f"""Quy tắc:
@@ -377,9 +453,32 @@ def history(id_, new=()):
     return [t for t in past if t["id"] not in wait] + [t for t in past if t["id"] in wait]
 
 
+def take_files(text):
+    """Tách các file bot viết ra khỏi câu trả lời: (câu gửi khách, [(tên, nội dung)])."""
+    made = [(n.strip(), c) for n, c in FILE.findall(text) if c.strip()][:2]
+    return FILE.sub("", text).strip() or "Dạ em gửi file ạ.", made
+
+
+def take_feel(text):
+    """Tách cảm xúc bot muốn thả: (câu gửi khách, tên cảm xúc hoặc rỗng)."""
+    feel = next((n for f in FEEL.findall(text) if (n := f.strip().lower()) in FEELS), "")
+    return FEEL.sub("", text).strip() or (FEELS[feel][0] if feel else "Dạ"), feel
+
+
+def with_docs(talks):
+    """Ghép chữ trong file vào tin, ưu tiên file mới nhất."""
+    out, room = [], DOCS
+    for t in reversed(talks):
+        if doc := (t.get("doc") or "")[:room]:
+            room -= len(doc)
+            t = {**t, "text": f"{t['text']}\n<noi_dung_file>\n{doc}\n</noi_dung_file>"}
+        out.append(t)
+    return out[::-1]
+
+
 def ask(bot, talks, name="", extra="", crowd=0):
     messages = []
-    for t in talks:
+    for t in with_docs(talks):
         role = "user" if t["who"] == "customer" else "assistant"
         if messages and messages[-1]["role"] == role:
             messages[-1]["content"] += "\n" + t["text"]
@@ -585,7 +684,9 @@ def handle(name, body, by=""):
     if name == "bot-try":
         bot = app.one("SELECT * FROM bots WHERE id=?", int(body["id"]))
         text, reason = think(bot, [{"who": "customer" if t["who"] == "customer" else "ai", "text": str(t["text"])[:4000]} for t in body["talks"][-30:]])
-        return {"text": plain(text), "reason": reason}
+        text, made = take_files(text)
+        text, feel = take_feel(text)
+        return {"text": plain(text) + (f"\n[THẢ: {feel}]" if feel else "") + "".join(f"\n[File {n}]" for n, _ in made), "reason": reason}
     c = app.one("SELECT * FROM customers WHERE id=?", int(body["id"]))
     if not c:
         raise ValueError("Không còn cuộc chat này")
@@ -603,7 +704,7 @@ def handle(name, body, by=""):
             raise ValueError(f"Chưa gửi được: {r.get('description')}")
     elif action == "draft":
         order = str(body.get("text") or "").strip() or "Soạn câu trả lời phù hợp nhất cho tin cuối của khách."
-        return {"text": plain(HANDOFF.sub("", ask(bot, history(c["id"]), c["name"], f"(Đây là chủ của bạn, không phải khách.) Soạn giúp một tin gửi khách theo ý này, chỉ viết đúng nội dung tin: {order}", c["crowd"])))}
+        return {"text": plain(take_feel(take_files(HANDOFF.sub("", ask(bot, history(c["id"]), c["name"], f"(Đây là chủ của bạn, không phải khách.) Soạn giúp một tin gửi khách theo ý này, chỉ viết đúng nội dung tin: {order}", c["crowd"])))[0])[0])}
     elif action == "mode":
         if body["value"] not in MODES:
             raise ValueError("Không có chế độ này")

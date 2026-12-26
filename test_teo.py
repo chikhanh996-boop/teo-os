@@ -1102,6 +1102,91 @@ class Customers(unittest.TestCase):
         say("c", "@Lan Anh ăn cơm chưa @Lan")
         self.wait(lambda: len(self.sent()) == 2)
 
+    def zalo_file(self, name="de.txt", chat="PRIVATE", caption=""):
+        Fake.inbox.put({"event_name": "message.file.received", "message": {"message_id": name + chat, "date": int(time.time() * 1000), "caption": caption, "file_name": name, "file_size": 20,
+                                                                           "file_url": f"http://127.0.0.1:{self.web.server_port}/x", "from": {"id": "z1", "display_name": "Hoa"}, "chat": {"id": "g1" if chat == "GROUP" else "z1", "chat_type": chat}}})
+
+    def test_reads_and_makes_files(self):
+        """Khách gửi file: bot đọc được chữ, làm Word gửi lại, nhớ nội dung để sửa tiếp."""
+        saved, files.check_public = files.check_public, lambda _: None
+        self.addCleanup(setattr, files, "check_public", saved)
+        self.brain("Dạ của chị đây\n[FILE: ../Báo cáo.docx]\n# Tóm tắt\n| Mục | Tiền |\n|---|---|\n| Đèn | 5 |\n[/FILE]", "Dạ xong")
+        id_ = self.bot("zalo", on=False)
+        customers.handle("bot", {"id": id_, "open": True, "active": True})
+        self.zalo_file()
+        self.wait(lambda: any(m == "sendFile" for m, _ in Fake.calls))
+        self.assertIn("noi dung file", self.asked[0][1][-1]["content"])
+        body = next(b for m, b in Fake.calls if m == "sendFile")
+        self.assertIn("Báo cáo.docx".encode(), body)
+        self.assertNotIn(b"../", body)
+        self.assertEqual(self.sent(), ["Dạ của chị đây"])
+        self.wait(lambda: len(app.rows("SELECT * FROM talks")) == 3)
+        self.assertEqual((self.customer()["mode"], self.customer()["waiting"]), ("ai", ""))
+        Fake.inbox.put({"event_name": "message.text.received", "message": {"message_id": "s", "date": int(time.time() * 1000), "text": "sửa lại", "from": {"id": "z1"}, "chat": {"id": "z1", "chat_type": "PRIVATE"}}})
+        self.wait(lambda: len(self.sent()) == 2)
+        self.assertIn("| Đèn | 5 |", self.asked[1][1][1]["content"])
+
+    def test_group_file_before_tag(self):
+        """File gửi vào nhóm không kèm tag: chưa đọc, chưa lưu; có người tag bot thì mới đọc."""
+        saved, files.check_public = files.check_public, lambda _: None
+        self.addCleanup(setattr, files, "check_public", saved)
+        self.brain("Dạ")
+        id_ = self.bot("zalo", on=False)
+        customers.handle("bot", {"id": id_, "open": True, "active": True})
+        self.zalo_file(chat="GROUP")
+        self.wait(lambda: customers.bots[id_].loose)
+        self.assertEqual(app.rows("SELECT * FROM talks"), [])
+        Fake.inbox.put({"event_name": "message.text.received", "message": {"message_id": "t", "date": int(time.time() * 1000), "text": "@Lan tóm tắt giúp", "from": {"id": "z1", "display_name": "Hoa"}, "chat": {"id": "g1", "chat_type": "GROUP"}}})
+        self.wait(lambda: self.customer() and self.customer()["waiting"])
+        self.act("mode", value="ai")
+        self.wait(self.sent)
+        self.assertIn("noi dung file", self.asked[0][1][-1]["content"])
+        self.assertIn("[Khách gửi file de.txt]", self.asked[0][1][-1]["content"])
+
+    def test_feelings(self):
+        """Telegram thả biểu tượng vào đúng tin khách; Zalo gửi sticker, không hai lần liền; tên lạ thì bỏ."""
+        self.brain("Dạ vui quá\n[THẢ: Tim]", "Dạ [THẢ: nổ tung]")
+        self.bot()
+        self.say("khen em nè")
+        self.wait(lambda: any(m == "setMessageReaction" for m, _ in Fake.calls))
+        body = next(b for m, b in Fake.calls if m == "setMessageReaction")
+        self.assertEqual((body["reaction"], body["message_id"]), ([{"type": "emoji", "emoji": "❤"}], int(app.one("SELECT mid FROM talks WHERE who='customer'")["mid"].split(":")[1])))
+        self.assertEqual(self.sent(), ["Dạ vui quá"])
+        self.say("nữa")
+        self.wait(lambda: len(self.sent()) == 2)
+        self.assertEqual(self.sent()[1], "Dạ")
+        self.assertEqual(customers.take_feel("[THẢ: tim]"), ("❤", "tim"))
+        self.tearDown()
+        self.setUp()
+        self.brain("Dạ hi\n[THẢ: haha]")
+        self.bot("zalo")
+        for n in "12":
+            Fake.inbox.put({"event_name": "message.text.received", "message": {"message_id": "f" + n, "date": int(time.time() * 1000), "text": "hi", "from": {"id": "z1"}, "chat": {"id": "z1", "chat_type": "PRIVATE"}}})
+            self.wait(lambda: len(self.sent()) == int(n))
+            self.wait(lambda: not customers.bots[app.one("SELECT id FROM bots")["id"]].busy)
+        self.assertEqual([b["sticker"] for m, b in Fake.calls if m == "sendSticker"], [customers.FEELS["haha"][1]])
+
+    def test_maker(self):
+        """Word, Excel đọc lại được đúng chữ; công thức gọi ra ngoài chỉ là chữ thường."""
+        import maker
+        import openpyxl
+        name, raw = maker.make("a/b.pdf", "# Hợp đồng <1>\n**Bên A** & bên B\x00\n- mục\n1. một\n| x | y |\n|---|---|\n| 1 | hai |")
+        self.assertEqual(name, "a_b.docx")
+        path = app.DATA / name
+        path.write_bytes(raw)
+        text = files.read_text(path)
+        for part in ("Hợp đồng <1>", "Bên A & bên B", "mục", "một", "hai"):
+            self.assertIn(part, text)
+        self.assertNotIn("**", text)
+        raw = maker.make("b.xlsx", '# Chi phí\n| Mục | Tiền |\n|---|---|\n| Đèn | 1500000 |\n| Tổng | =SUM(B2:B2) |\n| SĐT | 0912345678 |\n| Xấu | =HYPERLINK("http://x","y") |\n| Xấu | =cmd\\|\' /C calc\'!A0 |\n# Hai\n| a |')[1]
+        book = openpyxl.load_workbook(io.BytesIO(raw))
+        rows = [(c.value, c.data_type) for c in book["Chi phí"]["B"]]
+        self.assertEqual(rows[1:4], [(1500000, "n"), ("=SUM(B2:B2)", "f"), ("0912345678", "s")])
+        self.assertEqual([t for _, t in rows[4:]], ["s", "s"])
+        self.assertEqual(book.sheetnames, ["Chi phí", "Hai"])
+        with self.assertRaises(ValueError):
+            maker.make("c.docx", " \n")
+
     def test_open_topics(self):
         self.bot(on=False)
         bot = app.one("SELECT * FROM bots")
