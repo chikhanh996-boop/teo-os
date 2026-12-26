@@ -82,7 +82,7 @@ NEW_COLUMNS = {
     "tasks": {"run_by": "TEXT DEFAULT ''", "chat_id": "INTEGER REFERENCES chats ON DELETE SET NULL"},
     "chats": {"person_id": "INTEGER REFERENCES people ON DELETE SET NULL", **extra.CHAT_COLUMNS},
     "memories": {"vault_id": "INTEGER"},
-    "customers": {"tags": "TEXT DEFAULT ''"},
+    "customers": {"tags": "TEXT DEFAULT ''", "crowd": "INTEGER DEFAULT 0"},
     "talks": {"staff": "TEXT DEFAULT ''"},
     "sessions": {"staff_id": "INTEGER REFERENCES staff ON DELETE CASCADE"},
     "watches": {"login": "INTEGER DEFAULT 0"},

@@ -195,7 +195,7 @@ class Bot:
     # ----- Nhận tin -----
 
     def receive(self, m):
-        if m["id"] in self.seen:
+        if m.get("crowd") or m["id"] in self.seen:  # trong nhóm thì ai cũng ra lệnh được
             return
         self.seen.append(m["id"])
         p = person(self.channel, m["user"], m["name"])
@@ -433,9 +433,10 @@ def read_telegram(e):
 def read_zalo(e):
     m, kind = e.get("message") or {}, str(e.get("event_name"))
     chat, who = m.get("chat") or {}, m.get("from") or {}
-    if not chat.get("id") or chat.get("chat_type") != "PRIVATE" or who.get("is_bot"):
+    crowd = str(chat.get("chat_type")).upper().startswith("GROUP")
+    if not chat.get("id") or not crowd and chat.get("chat_type") != "PRIVATE" or who.get("is_bot"):
         return None
-    out = {"user": str(chat["id"]), "name": str(who.get("display_name") or ""), "id": m.get("message_id"), "at": (m.get("date") or 0) / 1000,
+    out = {"user": str(chat["id"]), "name": str(who.get("display_name") or ""), "crowd": crowd, "title": str(chat.get("name") or chat.get("title") or ""), "id": m.get("message_id"), "at": (m.get("date") or 0) / 1000,
            "text": str(m.get("text") or m.get("caption") or "").strip()}
     if kind == "message.link.received" and m.get("link_url"):
         if m["link_url"] not in out["text"]:

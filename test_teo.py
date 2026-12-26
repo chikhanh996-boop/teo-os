@@ -1079,6 +1079,29 @@ class Customers(unittest.TestCase):
             with self.assertRaises(ValueError):
                 customers.handle("bot", {"id": 1, "docs": bad} | {"id": app.one("SELECT id FROM bots")["id"]})
 
+    def test_zalo_group(self):
+        """Nhóm: chỉ nghe khi được tag, chờ chủ cho phép rồi mới trả lời."""
+        self.brain("Dạ chào cả nhà")
+        self.bot("zalo")
+
+        def say(id_, text):
+            Fake.inbox.put({"event_name": "message.text.received", "message": {"message_id": id_, "date": int(time.time() * 1000), "text": text,
+                                                                               "from": {"id": "z1", "display_name": "Hoa"}, "chat": {"id": "g1", "chat_type": "GROUP"}}})
+        say("a", "mai Lan đi học không")
+        say("b", "@Lan ơi, mấy giờ rồi")
+        self.wait(lambda: app.rows("SELECT * FROM customers"))
+        c = self.customer()
+        self.assertEqual((c["mode"], c["crowd"], c["name"]), ("off", 1, "Nhóm Zalo"))
+        self.wait(lambda: self.customer()["waiting"])
+        self.assertEqual([t["text"] for t in app.rows("SELECT text FROM talks")], ["Hoa: ơi, mấy giờ rồi"])
+        self.assertEqual(self.sent(), [])
+        self.act("mode", value="ai")
+        self.wait(self.sent)
+        self.assertEqual(self.sent(), ["Dạ chào cả nhà"])
+        self.assertIn("nhóm chat nhiều người", self.asked[0][0])
+        say("c", "@Lan Anh ăn cơm chưa @Lan")
+        self.wait(lambda: len(self.sent()) == 2)
+
     def test_open_topics(self):
         self.bot(on=False)
         bot = app.one("SELECT * FROM bots")

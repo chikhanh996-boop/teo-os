@@ -11,6 +11,7 @@ import re
 import threading
 import time
 import traceback
+import unicodedata
 import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta
@@ -59,8 +60,23 @@ class CustomerBot(Bot):
             self.kick(c["id"])
         super().run()
 
+    def called(self, text):
+        """Tin nhóm có gọi bot không: trả về tin đã bỏ tên bot, hoặc None. Zalo không báo ai được tag nên phải so tên."""
+        text = " ".join(unicodedata.normalize("NFC", text).split())
+        row = app.one("SELECT name FROM bots WHERE id=?", self.id)
+        names = sorted({" ".join(unicodedata.normalize("NFC", n).split()) for n in (self.name, row and row["name"]) if n}, key=len, reverse=True)
+        for n in names:
+            if re.search(rf"@ ?{re.escape(n)}(?!\w)", text, re.I):
+                return re.sub(rf"@ ?{re.escape(n)}(?!\w)", "", text, flags=re.I).strip(" ,:") or "Xin chào"
+
     def receive(self, m):
         text = m["text"]
+        if m.get("crowd"):
+            if (text := self.called(text)) is None:
+                return  # người ta nói chuyện với nhau: không trả lời, không lưu
+            text = f"{m['name'] or 'Một người'}: {text}"
+            m = {**m, "name": m["title"] or "Nhóm Zalo"}
+            new = not app.one("SELECT 1 FROM customers WHERE bot_id=? AND user=?", self.id, m["user"])
         if text.split("@")[0].lower() == "/start":
             text = "Xin chào"
         thing = m.get("other") or (m.get("file") and "file " + m["file"]["name"])
@@ -71,6 +87,10 @@ class CustomerBot(Bot):
         id_, unread = self.save(m["user"], m["name"], "customer", text[:4000], str(m["id"]) if m["id"] else None, m.get("at"))
         if not id_:
             return
+        if m.get("crowd") and new:  # ai cũng kéo bot vào nhóm được, nên chờ chủ cho phép
+            with app.db() as con:
+                con.execute("UPDATE customers SET crowd=1, mode='off' WHERE id=?", (id_,))
+            flag(id_, "Nhóm mới gọi bot. Chọn Bot trả lời để cho phép bot nói trong nhóm này")
         self.fresh[id_] = time.monotonic()
         c = app.one("SELECT * FROM customers WHERE id=?", id_)
         if c["mode"] == "off":
@@ -142,7 +162,7 @@ class CustomerBot(Bot):
         ended = threading.Event()
         threading.Thread(target=self.typing, args=(c["user"], ended), daemon=True).start()
         try:
-            text, reason = think(bot, history(id_, new), c["name"])
+            text, reason = think(bot, history(id_, new), c["name"], c["crowd"])
         finally:
             ended.set()
         # Trong lúc AI nghĩ, người thật có thể đã tiếp quản hoặc chủ vừa tắt bot.
@@ -334,10 +354,11 @@ OPEN = """- Trả lời được mọi lĩnh vực bằng kiến thức của b�
 - Cần người thật (hỏi chuyện của chủ mà không có thông tin, muốn mua, khiếu nại, đòi gặp người)"""
 
 
-def build(bot, query, name=""):
+def build(bot, query, name="", crowd=0):
     role = app.one("SELECT name,prompt FROM roles WHERE id=?", bot["role_id"]) if bot["role_id"] else None
     return "\n\n".join(filter(None, [
-        f"Bạn là {bot['name']}, đang trả lời tin nhắn của khách qua {NAMES[bot['channel']]} thay cho chủ. Khách là người lạ. Bây giờ là {datetime.now():%H:%M %d/%m/%Y}." + (f" Tên hiển thị của khách: {name}." if name else ""),
+        f"Bạn là {bot['name']}, đang trả lời tin nhắn của khách qua {NAMES[bot['channel']]} thay cho chủ. Khách là người lạ. Bây giờ là {datetime.now():%H:%M %d/%m/%Y}." + (f" Tên hiển thị của khách: {name}." if name and not crowd else ""),
+        crowd and "Đây là nhóm chat nhiều người, mỗi tin ghi tên người gửi ở đầu. Trả lời đúng người vừa gọi bạn, gọn hơn chat riêng. Cả nhóm đều đọc được: không hỏi và không nhắc lại số điện thoại, địa chỉ hay chuyện riêng của ai, cần những thứ đó thì mời nhắn riêng cho bạn.",
         f"""Quy tắc:
 - Trả lời như người nhắn tin: ngắn, lịch sự, đúng ngôn ngữ của khách, không dùng bảng hay markdown. Mặc định xưng em, gọi anh chị.
 {OPEN if bot["open"] else STRICT} thì vẫn trả lời khách một câu, rồi thêm ở dòng cuối: [CAN_NGUOI: lý do ngắn]. Khách không thấy dòng này.
@@ -356,7 +377,7 @@ def history(id_, new=()):
     return [t for t in past if t["id"] not in wait] + [t for t in past if t["id"] in wait]
 
 
-def ask(bot, talks, name="", extra=""):
+def ask(bot, talks, name="", extra="", crowd=0):
     messages = []
     for t in talks:
         role = "user" if t["who"] == "customer" else "assistant"
@@ -370,12 +391,12 @@ def ask(bot, talks, name="", extra=""):
         raise ValueError("chưa có tin nào của khách")
     query = "\n".join(t["text"] for t in talks if t["who"] == "customer")[-1500:] + extra
     choice = (bot["brain"], bot["model"]) if bot["brain"] else app.choice_for(None, True)
-    return app.BLOCK.sub("", app.say(build(bot, query, name), messages, choice, "Chatbot khách")).strip()
+    return app.BLOCK.sub("", app.say(build(bot, query, name, crowd), messages, choice, "Chatbot khách")).strip()
 
 
-def think(bot, talks, name=""):
+def think(bot, talks, name="", crowd=0):
     """Trả về (câu gửi khách, lý do cần người thật hoặc rỗng)."""
-    text = ask(bot, talks, name)
+    text = ask(bot, talks, name, crowd=crowd)
     found = HANDOFF.search(text)
     reason = (found[1].strip() or "Bot cần bạn hỗ trợ") if found else ""
     text = HANDOFF.sub("", text).strip()
@@ -582,7 +603,7 @@ def handle(name, body, by=""):
             raise ValueError(f"Chưa gửi được: {r.get('description')}")
     elif action == "draft":
         order = str(body.get("text") or "").strip() or "Soạn câu trả lời phù hợp nhất cho tin cuối của khách."
-        return {"text": plain(HANDOFF.sub("", ask(bot, history(c["id"]), c["name"], f"(Đây là chủ của bạn, không phải khách.) Soạn giúp một tin gửi khách theo ý này, chỉ viết đúng nội dung tin: {order}")))}
+        return {"text": plain(HANDOFF.sub("", ask(bot, history(c["id"]), c["name"], f"(Đây là chủ của bạn, không phải khách.) Soạn giúp một tin gửi khách theo ý này, chỉ viết đúng nội dung tin: {order}", c["crowd"])))}
     elif action == "mode":
         if body["value"] not in MODES:
             raise ValueError("Không có chế độ này")
