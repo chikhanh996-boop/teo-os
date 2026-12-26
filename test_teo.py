@@ -1079,6 +1079,15 @@ class Customers(unittest.TestCase):
             with self.assertRaises(ValueError):
                 customers.handle("bot", {"id": 1, "docs": bad} | {"id": app.one("SELECT id FROM bots")["id"]})
 
+    def test_open_topics(self):
+        self.bot(on=False)
+        bot = app.one("SELECT * FROM bots")
+        self.assertIn(customers.STRICT, customers.build(bot, "x"))
+        customers.save_bot({"id": bot["id"], "open": True})
+        text = customers.build(app.one("SELECT * FROM bots"), "x")
+        self.assertIn(customers.OPEN, text)
+        self.assertNotIn(customers.STRICT, text)
+
     def test_takeover(self):
         self.brain("Dạ để em hỏi lại ạ\n[CAN_NGUOI: hỏi giá sỉ]", "Dạ vâng")
         self.bot()

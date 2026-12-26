@@ -219,6 +219,7 @@ function botCard(b, lists) {
     await busy(store, "Đang lưu...", () => save(Object.fromEntries(Object.entries(f).map(([k, i]) => [k, i.value]))));
     toast("Đã lưu, bot dùng ngay từ câu sau");
   } }, "Lưu");
+  const open = check("Trả lời mọi lĩnh vực", b.open, on => save({ open: !!on }));
   const token = el("input", { type: "password", autocomplete: "off", placeholder: "Dán token mới", ariaLabel: "Token mới" }), relogin = MARKET[b.channel] && marketForm(b.channel);
 
   const talks = [], log = el("div", { className: "lk-try" }), ask = el("input", { placeholder: "Hỏi như một khách hàng", ariaLabel: "Câu hỏi thử" }), go = el("button", {}, "Hỏi thử");
@@ -238,7 +239,7 @@ function botCard(b, lists) {
     } catch (err) { talks.pop(); throw err; }
   } }, ask, go);
 
-  const empty = !b.facts.trim() && !b.docs_count, [kind, text] = LIGHT[b.state] || LIGHT.off;
+  const empty = !b.open && !b.facts.trim() && !b.docs_count, [kind, text] = LIGHT[b.state] || LIGHT.off;
   const power = check("Bật", b.active, async on => {
     if (on && !confirm("Bật bot? Từ lúc này ai nhắn vào cũng được bot tự trả lời.")) { power.box.checked = false; return; }
     await save({ active: !!on });
@@ -250,6 +251,7 @@ function botCard(b, lists) {
     LOCAL && [lkHead("Cài đặt bot"), field("Tên bot", f.name), field("Cách trả lời", f.prompt), field("Thông tin bot được nói với khách", f.facts),
       field("Thư mục tài liệu (nằm trong thư mục làm việc của Tèo, khách hỏi gì bot cũng có thể nói ra)", f.docs),
       el("div", { className: "grid" }, field("Đóng vai trợ lý", f.role_id), field("Bộ não", f.brain), field("Model", f.model), field("Số câu tối đa mỗi ngày", f.max_day), field("Giờ bot trực (ngoài giờ thì chuyển cho bạn)", f.hours)),
+      open, el("p", { className: "dim" }, "Tắt: bot chỉ nói theo thông tin và tài liệu ở trên. Bật: hỏi gì cũng trả lời, riêng chuyện của bạn vẫn theo thông tin ở trên."),
       el("div", { className: "lk-foot" }, store),
       lkHead("Token và xoá bot"),
       MARKET[b.channel] ? el("details", {}, el("summary", {}, "Đăng nhập lại shop"), relogin.node, el("div", { className: "row" }, btn("Lưu đăng nhập mới", async () => { await save({ fields: relogin.values() }); show("customers"); }, "go")))

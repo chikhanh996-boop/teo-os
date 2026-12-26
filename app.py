@@ -86,7 +86,7 @@ NEW_COLUMNS = {
     "talks": {"staff": "TEXT DEFAULT ''"},
     "sessions": {"staff_id": "INTEGER REFERENCES staff ON DELETE CASCADE"},
     "watches": {"login": "INTEGER DEFAULT 0"},
-    "bots": {"hours": "TEXT DEFAULT ''"},
+    "bots": {"hours": "TEXT DEFAULT ''", "open": "INTEGER DEFAULT 0"},
 }
 
 # Bảng và cột mà giao diện được đọc, ghi. Tên cột trong câu SQL chỉ lấy từ đây.
