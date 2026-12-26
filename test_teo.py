@@ -1187,14 +1187,19 @@ class Customers(unittest.TestCase):
             return "nhãn", "vàng 90 triệu https://a.vn"
         self.addCleanup(setattr, power, "search", power.search)
         power.search = search
-        self.brain("[TÌM: giá vàng hôm nay]", "Dạ 90 triệu [TÌM: nữa]")
+        self.addCleanup(setattr, files, "fetch", files.fetch)
+        files.fetch = lambda url, *_: read.append(url) or "trang chi tiết"
+        read = []
+        self.brain("[TÌM: giá vàng hôm nay]", "[ĐỌC: https://a.vn]", "[ĐỌC: https://la.vn]", "Dạ 90 triệu [TÌM: nữa]")
         id_ = self.open_bot()
         self.zalo(text="giá vàng?")
         self.wait(self.sent)
         self.assertEqual(self.sent(), ["Dạ 90 triệu"])
         self.assertEqual(len(asked), 1)
         self.assertTrue(asked[0].startswith("giá vàng hôm nay"))
-        self.assertIn("vàng 90 triệu", self.asked[1][1][-1]["content"])
+        self.assertEqual(read, ["https://a.vn"])
+        self.assertIn("vàng 90 triệu", self.asked[3][1][-1]["content"])
+        self.assertIn("trang chi tiết", self.asked[3][1][-1]["content"])
         customers.handle("bot", {"id": id_, "open": False})
         self.brain("Dạ [TÌM: x]")
         self.zalo(text="nữa")
