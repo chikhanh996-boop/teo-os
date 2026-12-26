@@ -4,6 +4,8 @@ Người lạ nhắn được cho bot, nên bot KHÔNG có lệnh nào và khôn
 nó chỉ biết phần chủ viết cho bot và các file trong thư mục tài liệu riêng của bot.
 """
 import json
+import mimetypes
+import tempfile
 import os
 import re
 import threading
@@ -16,7 +18,7 @@ from pathlib import Path
 
 import channels
 import files
-from channels import Bot, plain, request
+from channels import Bot, form_data, plain, request
 
 app = None  # app.py gán vào lúc nạp
 
@@ -154,11 +156,17 @@ class CustomerBot(Bot):
         if reason:
             flag(id_, reason)
 
-    def deliver(self, id_, user, who, text):
+    def deliver_file(self, id_, user, path, by=""):
+        self.send_file(user, path)  # hỏng thì ném lỗi, chưa ghi gì vào hòm thư
+        with app.db() as con:
+            con.execute("INSERT INTO talks(customer_id,who,text,created,staff) VALUES(?,'you',?,?,?)", (id_, f"[Đã gửi file {path.name}]", app.now(), by))
+            con.execute("UPDATE customers SET last=? WHERE id=?", (app.now(), id_))
+
+    def deliver(self, id_, user, who, text, by=""):
         """Ghi vào hòm thư trước khi gửi (để vòng đọc Messenger nhận ra tin của chính mình), gửi hỏng thì bỏ ra."""
         text = plain(text)
         with app.db() as con:
-            row = con.execute("INSERT INTO talks(customer_id,who,text,created) VALUES(?,?,?,?)", (id_, who, text, app.now())).lastrowid
+            row = con.execute("INSERT INTO talks(customer_id,who,text,created,staff) VALUES(?,?,?,?,?)", (id_, who, text, app.now(), by)).lastrowid
         r = self.send(user, text)
         with app.db() as con:
             if r.get("ok"):
@@ -172,9 +180,9 @@ class Messenger(CustomerBot):
     """Tự đi hỏi hộp thư của Trang nên không cần địa chỉ web công khai."""
     page = ""
 
-    def graph(self, path, body=None, within=30, **query):
+    def graph(self, path, body=None, within=30, kind="application/json", **query):
         url = f"{GRAPH}{path}" + ("?" + urllib.parse.urlencode(query) if query else "")
-        r = request(urllib.request.Request(url, json.dumps(body).encode() if body else None, {"Authorization": "Bearer " + self.token, "Content-Type": "application/json"}), within)
+        r = request(urllib.request.Request(url, body if isinstance(body, bytes) else json.dumps(body).encode() if body else None, {"Authorization": "Bearer " + self.token, "Content-Type": kind}), within)
         if isinstance(e := r.get("error"), dict):
             code = {190: 401, **dict.fromkeys((4, 17, 32, 613, 80001, 80006), 429)}.get(e.get("code"), 400)
             return {"ok": False, "error_code": code, "description": str(e.get("message"))[:300], "parameters": {"retry_after": 600}}
@@ -188,6 +196,15 @@ class Messenger(CustomerBot):
         if method == "sendMessage":
             return self.graph("/me/messages", {"recipient": {"id": p["chat_id"]}, "messaging_type": "RESPONSE", "message": {"text": p["text"]}})
         return self.graph("/me/messages", {"recipient": {"id": p["chat_id"]}, "sender_action": "typing_on"})
+
+    def send_file(self, user, path):
+        kind = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+        group = kind.split("/")[0]
+        body, form = form_data({"recipient": json.dumps({"id": user}), "messaging_type": "RESPONSE", "message": json.dumps(
+            {"attachment": {"type": group if group in ("image", "video", "audio") else "file", "payload": {"is_reusable": False}}})}, "filedata", path.name, path.read_bytes(), kind)
+        r = self.graph("/me/messages", body, 180, form)
+        if not r.get("ok"):
+            raise ValueError(f"Messenger không nhận file: {r.get('description')}")
 
     def listen(self):
         seen = {}
@@ -501,7 +518,31 @@ def check_token(channel, token, id_):
         raise ValueError(f"{NAMES[channel]} không nhận token này: {r.get('description')}")
 
 
-def handle(name, body):
+def take_over(c):
+    """Người thật trả lời: chặn bot chen vào trước khi gửi."""
+    if not (live := bots.get(c["bot_id"])):
+        raise ValueError("Bật bot này lên thì mới gửi được tin")
+    set_mode(c["id"], "human")
+    done(c["id"])
+    return live
+
+
+def send_file(id_, name, raw, by=""):
+    c = app.one("SELECT * FROM customers WHERE id=?", id_)
+    if not c:
+        raise ValueError("Không còn cuộc chat này")
+    if not raw:
+        raise ValueError("File trống")
+    live = take_over(c)
+    name = re.sub(r'[\\/:*?"<>|\x00-\x1f]', "_", name).strip(" .")[-100:] or "file"
+    with tempfile.TemporaryDirectory() as box:
+        path = Path(box) / name
+        path.write_bytes(raw)
+        live.deliver_file(c["id"], c["user"], path, by)
+    return {"ok": True}
+
+
+def handle(name, body, by=""):
     if name == "bot":
         if body.get("delete"):
             with app.db() as con:
@@ -526,11 +567,7 @@ def handle(name, body):
         text = str(body["text"]).strip()
         if not text:
             raise ValueError("Chưa gõ câu trả lời")
-        if not live:
-            raise ValueError("Bật bot này lên thì mới gửi được tin")
-        set_mode(c["id"], "human")  # chặn bot chen vào trước khi gửi
-        done(c["id"])
-        r = live.deliver(c["id"], c["user"], "you", text)
+        r = take_over(c).deliver(c["id"], c["user"], "you", text, by)
         if not r.get("ok"):
             raise ValueError(f"Chưa gửi được: {r.get('description')}")
     elif action == "draft":

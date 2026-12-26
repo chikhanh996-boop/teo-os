@@ -174,3 +174,8 @@
 .nq{margin:10px 0}.nq .tt-row{align-items:center}.nq td,.nq th{text-align:left;padding:6px 12px 6px 0}
 .sys>.bar-h{margin-bottom:12px}
 .sys .chart i{max-width:none}
+
+.soul textarea{width:100%;margin-top:12px}
+body.staff #rail,body.staff #top,body.staff #scrim{display:none}
+body.staff #stage{margin-left:0}
+.staff-bar{padding:12px 16px;width:100%}

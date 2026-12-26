@@ -6,6 +6,7 @@ import base64
 import codecs
 import contextlib
 import hashlib
+import fnmatch
 import json
 import os
 import re
@@ -28,9 +29,10 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS tokens(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, kind TEXT NOT NULL, prompt TEXT DEFAULT '', hash TEXT NOT NULL,
   created TEXT, used TEXT DEFAULT '');
 CREATE TABLE IF NOT EXISTS usage(id INTEGER PRIMARY KEY, day TEXT NOT NULL, source TEXT, brain TEXT, model TEXT, tin INTEGER, tout INTEGER);
+CREATE TABLE IF NOT EXISTS hooks(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, moment TEXT NOT NULL, tool TEXT NOT NULL, command TEXT NOT NULL, active INTEGER DEFAULT 0);
 CREATE INDEX IF NOT EXISTS usage_day ON usage(day);
 """
-LOCAL_ONLY = {"power", "approve", "plugin", "term", "token", "restore", "backups", "browser", "browser-act", "browser-view", "browser-tabs"}
+LOCAL_ONLY = {"hook", "power", "approve", "plugin", "term", "token", "restore", "backups", "browser", "browser-act", "browser-view", "browser-tabs"}
 OPS = ("search_web", "run", "browser", "computer", "plugin")
 SWITCHES = {"run": "chạy lệnh", "browser": "trình duyệt", "computer": "điều khiển máy"}
 PENDING = {}  # thẻ đang chờ người dùng bấm
@@ -153,6 +155,36 @@ def run(a, urls, ctx):
     except (ValueError, TypeError, KeyError, AttributeError, OSError, subprocess.SubprocessError, app.BrainError) as e:
         why = f"thiếu {e}" if isinstance(e, KeyError) else str(e)
         return f"⚙️ {op} {str(a.get('do') or a.get('name') or a.get('query') or '')[:60]}: không được, {why[:300]}", f"LỖI: {why}"
+
+
+def hook(moment, a):
+    """Lệnh người dùng đặt quanh mỗi công cụ. Trước: lệnh báo lỗi thì chặn, trả về lý do. Sau: chạy riêng, không ai chờ."""
+    if not isinstance(a, dict):
+        return ""
+    for h in app.rows("SELECT * FROM hooks WHERE active=1 AND moment=? ORDER BY id", moment):
+        if not fnmatch.fnmatchcase(str(a.get("op")), h["tool"]):
+            continue
+        work = process(shell("-Command", UTF8 + h["command"]), 20, json.dumps(a).encode())
+        if moment == "after":
+            threading.Thread(target=finish, args=(work,), daemon=True).start()
+            continue
+        code, out = finish(work)
+        if code:
+            return f"lệnh tự chạy \"{h['name']}\" đã chặn. {out.strip()[:300]}"
+    return ""
+
+
+def save_hook(body):
+    id_ = body.get("id")
+    if body.get("delete") or "active" in body:
+        with app.db() as con:
+            con.execute("DELETE FROM hooks WHERE id=?", (id_,)) if body.get("delete") else con.execute("UPDATE hooks SET active=? WHERE id=?", (int(bool(body["active"])), id_))
+        return
+    v = {k: str(body[k]).strip() for k in ("name", "moment", "tool", "command")}
+    if v["moment"] not in ("before", "after") or not all(v.values()):
+        raise ValueError("Điền đủ tên, lúc chạy, công cụ và lệnh")
+    with app.db() as con:
+        con.execute("INSERT INTO hooks(name,moment,tool,command) VALUES(?,?,?,?)", tuple(v.values()))
 
 
 def search(a, urls, ctx):
@@ -494,12 +526,14 @@ def restore(name):
 
 # ---------- Trang Nâng cao ----------
 def status():
-    return {"switches": {k: switched(k) for k in SWITCHES}, "browser": bool(browser.running()), "plugins": plugins(), "remote_host": app.get_set("remote_host"),
+    return {"switches": {k: switched(k) for k in SWITCHES}, "browser": bool(browser.running()), "plugins": plugins(), "hooks": app.rows("SELECT * FROM hooks ORDER BY id"), "remote_host": app.get_set("remote_host"),
             "tokens": app.rows("SELECT id,name,kind,prompt,created,used FROM tokens ORDER BY id")}
 
 
 def handle(name, body):
-    if name == "power":
+    if name == "hook":
+        save_hook(body)
+    elif name == "power":
         if body["key"] not in SWITCHES:
             raise ValueError("Không có mục này")
         app.put_set("power:" + body["key"], "1" if body.get("on") else "")

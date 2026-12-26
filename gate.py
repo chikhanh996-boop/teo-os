@@ -24,6 +24,7 @@ from qr import qr
 app = None  # app.py gán vào, giống jobs.py
 
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS staff(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE NOT NULL COLLATE NOCASE, password TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS sessions(id INTEGER PRIMARY KEY, token TEXT UNIQUE NOT NULL, device TEXT DEFAULT '', created TEXT DEFAULT '', seen TEXT DEFAULT '');
 CREATE TABLE IF NOT EXISTS subs(id INTEGER PRIMARY KEY, session_id INTEGER NOT NULL REFERENCES sessions ON DELETE CASCADE, endpoint TEXT UNIQUE NOT NULL);
 CREATE TABLE IF NOT EXISTS security(id INTEGER PRIMARY KEY, what TEXT NOT NULL, detail TEXT DEFAULT '', place TEXT DEFAULT '', created TEXT NOT NULL);
@@ -48,18 +49,22 @@ def scrypt(password, salt):
     return hashlib.scrypt(password.encode(), salt=salt, n=2 ** 15, r=8, p=1, maxmem=2 ** 26)
 
 
-def set_password(password):
+def hashed(password):
     if len(password) < 8:
         raise ValueError("Mật khẩu cần ít nhất 8 ký tự")
     salt = secrets.token_bytes(16)
-    app.put_set("password", salt.hex() + ":" + scrypt(password, salt).hex())
+    return salt.hex() + ":" + scrypt(password, salt).hex()
+
+
+def set_password(password):
+    app.put_set("password", hashed(password))
     with app.db() as con:
         con.execute("DELETE FROM sessions")  # đổi mật khẩu thì mọi thiết bị phải đăng nhập lại
     wrong.update(count=0, until=0.0)
 
 
-def password_ok(password):
-    salt, _, want = app.get_set("password").partition(":")
+def password_ok(password, stored=None):
+    salt, _, want = (app.get_set("password") if stored is None else stored).partition(":")
     return bool(want) and hmac.compare_digest(scrypt(password, bytes.fromhex(salt)).hex(), want)
 
 
@@ -138,23 +143,62 @@ def describe(name, body):
         return ("Đổi API key" if body["key"] else "Xoá API key", app.BRAINS[body["brain"]]["name"]) if "key" in body else ("Đổi địa chỉ bộ não tự thêm", body["url"]) if "url" in body else None
     if name == "channel":
         return ("Đổi token kênh" if "token" in body or "fields" in body else on("kênh nhắn tin", body.get("on"))), body.get("channel")
-    simple = {"password": "Đặt mật khẩu", "twofa-confirm": "Bật mã 2 lớp", "twofa-off": "Tắt mã 2 lớp", "logout": "Đăng xuất một thiết bị", "remote": on("link điện thoại", body.get("on")),
+    simple = {"password": "Đặt mật khẩu", "staff": "Xoá nhân viên" if body.get("delete") else "Đổi mật khẩu nhân viên" if body.get("id") else "Thêm nhân viên", "hook": "Xoá lệnh tự chạy" if body.get("delete") else "Lưu lệnh tự chạy", "twofa-confirm": "Bật mã 2 lớp", "twofa-off": "Tắt mã 2 lớp", "logout": "Đăng xuất một thiết bị", "remote": on("link điện thoại", body.get("on")),
               "power": on("mục nâng cao", body.get("on")), "plugin": {"on": "Bật plugin", "delete": "Xoá plugin"}.get(body.get("do"), "Tắt plugin"),
               "token": "Xoá mã API hoặc webhook" if body.get("delete") else "Tạo mã API hoặc webhook", "restore": "Hoàn tác dữ liệu", "restart": "Khởi động lại Tèo", "connect": "Thêm kết nối", "github": "Đổi kết nối GitHub", "store-install": "Cài gói từ Store", "store-remove": "Gỡ gói Store", "folder": "Đổi thư mục làm việc"}
-    detail = {"power": "key", "plugin": "name", "token": "name", "restore": "name", "connect": "service", "store-install": "id", "store-remove": "id", "folder": "path"}.get(name)
+    detail = {"staff": "name", "hook": "name", "power": "key", "plugin": "name", "token": "name", "restore": "name", "connect": "service", "store-install": "id", "store-remove": "id", "folder": "path"}.get(name)
     return (simple[name], body.get(detail, "") if detail else "") if name in simple else None
 
 
-def login(password, code, agent):
+# ---------- Nhân viên ----------
+# Chỉ những thứ hộp thư khách cần. Thêm chức năng mới cho app thì nhân viên mặc định KHÔNG vào được.
+STAFF_GET = {"gate", "customers", "talks", "bots"}
+STAFF_DO = {"read", "reply", "draft", "mode", "seen", "info"}
+
+
+def staff_may(method, path, raw):
+    parts = path.strip("/").split("/")
+    if len(parts) < 2 or parts[0] != "api":
+        return False
+    if method == "GET":
+        return parts[1] in STAFF_GET
+    if method != "POST":
+        return False
+    return path in ("/api/customer-file", "/api/leave") or path == "/api/customer" and json.loads(raw or b"{}").get("action") in STAFF_DO
+
+
+def save_staff(body):
+    if body.get("delete"):
+        with app.db() as con:
+            con.execute("DELETE FROM staff WHERE id=?", (int(body["id"]),))  # phiên đăng nhập mất theo
+        return
+    password = hashed(str(body["password"]))
+    if body.get("id"):
+        with app.db() as con:
+            con.execute("UPDATE staff SET password=? WHERE id=?", (password, int(body["id"])))
+            con.execute("DELETE FROM sessions WHERE staff_id=?", (int(body["id"]),))
+        return
+    name = str(body["name"]).strip()[:40]
+    if not name:
+        raise ValueError("Chưa ghi tên nhân viên")
+    if app.one("SELECT 1 FROM staff WHERE name=?", name):
+        raise ValueError("Đã có nhân viên tên này")
+    with app.db() as con:
+        con.execute("INSERT INTO staff(name,password) VALUES(?,?)", (name, password))
+
+
+def login(password, code, agent, name=""):
     with LOCK:  # từng lượt một, để không ai dò song song vượt giới hạn
         if time.time() < wrong["until"]:
             raise ValueError(f"Nhập sai nhiều lần. Thử lại sau {int(wrong['until'] - time.time()) // 60 + 1} phút.")
         if not app.get_set("password"):
             raise ValueError("Chưa đặt mật khẩu. Mở Tèo trên máy tính, vào trang Tài khoản để đặt.")
-        good = password_ok(password)
-        if good and app.get_set("totp") and not code.strip():
+        worker = app.one("SELECT * FROM staff WHERE name=?", name) if name else None
+        good = password_ok(password, worker["password"] if worker else "") if name else password_ok(password)
+        twofa = app.get_set("totp") and not name  # mã 2 lớp là của chủ
+        if good and twofa and not code.strip():
             return {"need_code": True}
-        if not good or app.get_set("totp") and not code_ok(code):
+        if not good or twofa and not code_ok(code):
             wrong["count"] += 1
             record("Nhập sai " + ("mã 2 lớp" if good else "mật khẩu"), "", device_name(agent))
             if wrong["count"] >= 5:
@@ -163,9 +207,9 @@ def login(password, code, agent):
                 app.notify("⚠️ Có người nhập sai mật khẩu 5 lần", "Đăng nhập từ xa bị khoá 10 phút. Nếu không phải bạn, hãy đổi mật khẩu ở trang Tài khoản.", push=False)
             raise ValueError("Mã 2 lớp chưa đúng" if good else "Mật khẩu chưa đúng")
         wrong.update(count=0, until=0.0)
-    token, name = secrets.token_urlsafe(32), device_name(agent)
+    token, name = secrets.token_urlsafe(32), device_name(agent) + (f" (nhân viên {worker['name']})" if worker else "")
     with app.db() as con:
-        con.execute("INSERT INTO sessions(token,device,created,seen) VALUES(?,?,?,?)", (sha(token), name, app.now(), app.now()))
+        con.execute("INSERT INTO sessions(token,device,created,seen,staff_id) VALUES(?,?,?,?,?)", (sha(token), name, app.now(), app.now(), worker and worker["id"]))
     record("Đăng nhập", "", name)
     app.notify("📱 Đăng nhập mới: " + name, "Nếu không phải bạn, vào trang Tài khoản để đăng xuất thiết bị này và đổi mật khẩu.", push=False)
     return {"token": token}
@@ -173,7 +217,7 @@ def login(password, code, agent):
 
 def session_of(cookie):
     m = re.search(r"(?:^|;\s*)teo_session=([\w-]{20,})", cookie or "")
-    s = m and app.one("SELECT * FROM sessions WHERE token=?", sha(m[1]))
+    s = m and app.one("SELECT s.*, t.name AS staff FROM sessions s LEFT JOIN staff t ON t.id=s.staff_id WHERE s.token=?", sha(m[1]))
     if not s:
         return None
     if s["seen"] < (datetime.now() - timedelta(days=DAYS)).strftime("%Y-%m-%dT%H:%M"):
@@ -344,6 +388,8 @@ def autostart(on=None):
 
 
 def status(session, is_remote):
+    if session and session["staff_id"]:
+        return {"remote": True, "staff": session["staff"]}
     out = {"remote": is_remote, "password": bool(app.get_set("password")), "twofa": bool(app.get_set("totp")), "me": session and session["id"],
            "devices": app.rows("SELECT s.id,s.device,s.created,s.seen,EXISTS(SELECT 1 FROM subs WHERE session_id=s.id) AS push FROM sessions s ORDER BY s.seen DESC")}
     if is_remote:
@@ -352,13 +398,17 @@ def status(session, is_remote):
         link = remote()
     except (ValueError, KeyError) as e:
         link = {"url": "", "qr": [], "problem": str(e)}
-    return {**out, "link": link, "autostart": autostart(), "codes_left": len(json.loads(app.get_set("recovery") or "[]"))}
+    return {**out, "workers": app.rows("SELECT id,name FROM staff ORDER BY name"), "link": link, "autostart": autostart(), "codes_left": len(json.loads(app.get_set("recovery") or "[]"))}
 
 
 def handle(name, body, session):
     """Các lệnh của trang Tài khoản. Tên trong LOCAL_ONLY chỉ chạy được khi ngồi trước máy tính."""
     if name == "password":
         set_password(str(body["password"]))
+    elif name == "staff":
+        save_staff(body)
+    elif name == "leave" and session:
+        logout(session["id"])
     elif name == "twofa-start":
         return start_2fa()
     elif name == "twofa-confirm":
@@ -387,4 +437,4 @@ def handle(name, body, session):
     return {"ok": True}
 
 
-LOCAL_ONLY = {"password", "twofa-start", "twofa-confirm", "twofa-off", "remote", "autostart"}
+LOCAL_ONLY = {"password", "staff", "twofa-start", "twofa-confirm", "twofa-off", "remote", "autostart"}

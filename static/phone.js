@@ -4,19 +4,20 @@ function viewLogin() {
   if (document.body.classList.contains("locked")) return;
   document.body.classList.add("locked");
   const password = el("input", { type: "password", autocomplete: "current-password", required: true, placeholder: "Mật khẩu" });
+  const name = el("input", { autocomplete: "username", placeholder: "Để trống nếu bạn là chủ" });
   const code = el("input", { autocomplete: "one-time-code", autocapitalize: "off", placeholder: "Mã 6 số, hoặc mã khôi phục" });
   const codeRow = el("div", { hidden: true }, field("Mã 2 lớp", code), el("p", { className: "dim" }, "Mở app xác thực và nhập mã đang hiện. Mất điện thoại thì nhập một mã khôi phục đã cất lúc bật."));
   const go = el("button", { className: "go" }, "Đăng nhập");
   main.replaceChildren(el("form", { className: "card login", onsubmit: async e => {
     e.preventDefault();
     await busy(go, "Đang kiểm tra...", async () => {
-      const r = await post("login", { password: password.value, code: code.value });
+      const r = await post("login", { name: name.value, password: password.value, code: code.value });
       if (!r.need_code) return location.reload();
       codeRow.hidden = false;
       code.focus();
     });
   } }, el("div", { className: "login-h" }, el("img", { src: "/icon-192.png", alt: "", width: 24, height: 24 }), "Đăng nhập Tèo"),
-    el("div", { className: "login-b" }, field("Mật khẩu", password), codeRow, el("div", {}, go))));
+    el("div", { className: "login-b" }, field("Tên nhân viên", name), field("Mật khẩu", password), codeRow, el("div", {}, go))));
 }
 
 function drawQr(rows) {
@@ -46,7 +47,7 @@ async function viewPhone() {
       }, "bad"))), "Chưa có thiết bị nào."));
   main.replaceChildren(pageBox("slim", profile, ...(s.remote
     ? [pushCard(s), devices, el("p", { className: "dim" }, "Mật khẩu, mã 2 lớp và link chỉ đổi được khi ngồi trước máy tính.")]
-    : [passwordCard(s, again), twofaCard(s, again), devices, el("p", { className: "dim" }, "Link dùng trên điện thoại và tự chạy cùng Windows nằm ở Cài đặt, tab Chung.")])));
+    : [passwordCard(s, again), twofaCard(s, again), staffCard(s, again), devices, el("p", { className: "dim" }, "Link dùng trên điện thoại và tự chạy cùng Windows nằm ở Cài đặt, tab Chung.")])));
 }
 
 function passwordCard(s, again) {

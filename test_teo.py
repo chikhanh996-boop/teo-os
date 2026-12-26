@@ -33,9 +33,11 @@ import customers  # noqa: E402
 import files  # noqa: E402
 import gate  # noqa: E402
 import jobs  # noqa: E402
+import browser  # noqa: E402
 import knowledge  # noqa: E402
 import media  # noqa: E402
 import power  # noqa: E402
+import soul  # noqa: E402
 import store  # noqa: E402
 import updater  # noqa: E402
 
@@ -1033,6 +1035,24 @@ class Customers(unittest.TestCase):
 
     def act(self, action, **more):
         return customers.handle("customer", {"id": self.customer()["id"], "action": action, **more})
+
+    def test_sends_file_to_customer(self):
+        """Người thật gửi file: khách nhận được, bot nhường, hòm thư ghi tên người gửi. Bot tắt thì báo lỗi."""
+        self.brain("Chào chị")
+        id_ = self.bot()
+        self.say("/start")
+        self.wait(self.sent)
+        c = self.customer()
+        customers.send_file(c["id"], "../bảng giá?.pdf", b"%PDF-1", "Lan")
+        body = next(b for m, b in Fake.calls if m == "sendDocument")
+        self.assertIn(b"%PDF-1", body)
+        self.assertNotIn(b"../", body)
+        last = app.one("SELECT * FROM talks ORDER BY id DESC LIMIT 1")
+        self.assertEqual((last["who"], last["staff"], self.customer()["mode"]), ("you", "Lan", "human"))
+        self.assertIn("giá_.pdf", last["text"])
+        customers.handle("bot", {"id": id_, "active": False})
+        with self.assertRaises(ValueError):
+            customers.send_file(c["id"], "a.txt", b"x")
 
     def test_isolated(self):
         """Khách không chạm được vào bất cứ thứ gì của chủ."""
@@ -2358,6 +2378,96 @@ def register(ctx):
         finally:
             connect.Program.__init__ = real
             connect.delete(conn)
+
+
+class Soul(unittest.TestCase):
+    setUpClass, tearDownClass = classmethod(Teo.setUpClass.__func__), classmethod(Teo.tearDownClass.__func__)
+
+    def ask_far(self, method, path, body=None, cookie="", raw=None):
+        c = http.client.HTTPConnection("127.0.0.1", app.PORT + 1, timeout=10)
+        c.request(method, path, raw if raw is not None else json.dumps(body) if body is not None else None, {"X-Teo": "1", "Host": "teo.test", "Cookie": cookie})
+        r = c.getresponse()
+        out = r.read().decode()
+        got = (r.status, out, (r.getheader("Set-Cookie") or "").split(";")[0])
+        c.close()
+        return got
+
+    def test_soul(self):
+        soul.seed()
+        soul.seed()
+        found = app.rows("SELECT * FROM roles WHERE name='Tèo Em'")
+        self.assertEqual(len(found), 1)
+        for part in range(8):
+            self.assertIn(f"PHẦN {part}", found[0]["prompt"])
+        with app.db() as con:
+            con.execute("DELETE FROM roles WHERE name='Tèo Em'")
+        soul.seed()
+        self.assertFalse(app.one("SELECT 1 FROM roles WHERE name='Tèo Em'"))  # xoá rồi thì không mọc lại
+        soul.save({"text": "Tính riêng"})
+        self.assertEqual(soul.text(), "Tính riêng")
+        soul.save({"text": soul.SOUL})
+        self.assertEqual((app.get_set("soul"), soul.text()), ("", soul.SOUL))
+
+    def test_staff_sees_inbox_only(self):
+        app.put_set("remote_host", "teo.test")
+        gate.set_password("mat-khau-chu")
+        gate.save_staff({"name": "Lan", "password": "mat-khau-lan"})
+        self.addCleanup(app.put_set, "remote_host", "")
+        self.addCleanup(app.put_set, "password", "")
+        self.assertNotEqual(self.ask_far("POST", "/api/login", {"name": "Lan", "password": "mat-khau-chu"})[0], 200)
+        self.assertNotEqual(self.ask_far("POST", "/api/login", {"password": "mat-khau-lan"})[0], 200)
+        status, _, cookie = self.ask_far("POST", "/api/login", {"name": "lan", "password": "mat-khau-lan"})
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(self.ask_far("GET", "/api/gate", cookie=cookie)[1]), {"remote": True, "staff": "Lan"})
+        for path in ("/api/customers", "/api/bots"):
+            self.assertEqual(self.ask_far("GET", path, cookie=cookie)[0], 200, path)
+        for method, path, body in [("GET", "/api/notes", None), ("GET", "/api/settings", None), ("GET", "/api/chats", None), ("GET", "/api/files", None), ("POST", "/api/chat", {}), ("POST", "/api/upload?name=a", {}),
+                                   ("PUT", "/api/customers/1", {}), ("DELETE", "/api/customers/1", None), ("POST", "/api/bot", {}), ("POST", "/api/logout", {"id": 1}), ("POST", "/api/staff", {}), ("GET", "//api/notes", None),
+                                   ("POST", "/api/customer", {"id": 1, "action": "delete"}), ("POST", "/api/customer", {"id": 1, "action": "teach"})]:
+            self.assertEqual(self.ask_far(method, path, body, cookie)[0], 403, path)
+        owner = self.ask_far("POST", "/api/login", {"password": "mat-khau-chu"})[2]
+        self.assertEqual(self.ask_far("GET", "/api/notes", cookie=owner)[0], 200)
+        self.assertEqual(self.ask_far("POST", "/api/staff", {"name": "x", "password": "12345678"}, owner)[0], 400)  # chỉ thêm khi ngồi trước máy
+        gate.save_staff({"id": app.one("SELECT id FROM staff")["id"], "delete": True})
+        self.assertEqual(self.ask_far("GET", "/api/customers", cookie=cookie)[0], 401)
+
+    def test_hooks(self):
+        with tempfile.TemporaryDirectory() as d:
+            log = Path(d) / "log.txt"
+            power.save_hook({"name": "Chặn", "moment": "before", "tool": "add_note", "command": "$a = $input | ConvertFrom-Json; if ($a.title -like '*cấm*') { 'không được'; exit 1 }"})
+            power.save_hook({"name": "Ghi", "moment": "after", "tool": "*", "command": f"$input | Set-Content '{log}'"})
+            block = lambda t: '```teo\n[{"op":"add_note","title":"%s"}]\n```' % t
+            self.assertIn("✅", app.apply_actions(block("cấm 0")))  # mới tạo thì tắt
+            for h in app.rows("SELECT id FROM hooks"):
+                power.save_hook({"id": h["id"], "active": True})
+            out = app.apply_actions(block("cấm 1"))
+            self.assertIn("không được", out)
+            self.assertFalse(app.one("SELECT 1 FROM notes WHERE title='cấm 1'"))
+            self.assertIn("✅", app.apply_actions(block("thường")))
+            for _ in range(50):
+                if log.exists() and log.read_text("utf-8-sig").strip():
+                    break
+                time.sleep(0.2)
+            self.assertEqual(json.loads(log.read_text("utf-8-sig"))["title"], "thường")
+            time.sleep(0.5)
+        with app.db() as con:
+            con.execute("DELETE FROM hooks")
+
+    def test_watch_with_login(self):
+        id_ = app.insert("watches", {"name": "Kín", "url": "https://example.com", "minutes": 60, "login": 1})
+        look = lambda: (jobs.look(app.one("SELECT * FROM watches WHERE id=?", id_)), app.one("SELECT * FROM watches WHERE id=?", id_))[1]
+        old = browser.peek
+        browser.peek = lambda url: "giá 5"
+        try:
+            self.assertIn("đang tắt", look()["note"])
+            app.put_set("power:browser", "1")
+            w = look()
+            self.assertEqual((w["fails"], bool(w["state"])), (0, True))
+        finally:
+            browser.peek = old
+            app.put_set("power:browser", "")
+        app.apply_actions('```teo\n[{"op":"add_watch","name":"AI thêm","url":"https://example.com","login":1}]\n```', {"https://example.com"})
+        self.assertEqual(app.one("SELECT login FROM watches WHERE name='AI thêm'")["login"], 0)
 
 
 class Update(unittest.TestCase):

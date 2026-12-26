@@ -144,11 +144,14 @@ document.getElementById("brain").onclick = () => goPage("models");
 document.getElementById("themeBtn").onclick = () => { setTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark"); if (state.view === "general") show("general"); };
 document.getElementById("vault").onchange = async e => { await post("vault", { action: "use", id: Number(e.target.value) }); state.note = null; show(state.view); };
 setTheme(localStorage.getItem("teo-theme") || "auto");
-setInterval(() => poll().catch(() => {}), 15000);
-poll().catch(() => {});
-drawVaults().catch(() => {});
 // Mở thẳng một trang bằng địa chỉ: #inbox (thông báo đẩy), hoặc #p=models&t=0.
-addEventListener("DOMContentLoaded", () => {
+addEventListener("DOMContentLoaded", async () => {
+  const me = await get("gate").catch(() => null);
+  if (!me && document.body.classList.contains("locked")) return;
+  if (me?.staff) return staffMode(me.staff);
+  setInterval(() => poll().catch(() => {}), 15000);
+  poll().catch(() => {});
+  drawVaults().catch(() => {});
   const want = new URLSearchParams(location.hash.slice(1));
   if (location.hash === "#inbox") return show("inbox");
   const page = PAGES[want.get("p")] ? want.get("p") : "chat";

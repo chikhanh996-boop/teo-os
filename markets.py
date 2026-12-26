@@ -32,6 +32,9 @@ def hmac_hex(key, text):
 
 
 class Market(Messenger):
+    def send_file(self, user, path):
+        raise ValueError("Kênh này chưa gửi được file từ Tèo, bạn gửi trong app bán hàng giúp nhé")
+
     """Phần chung: giữ phiên, vòng đọc tin, nhận ra tin nhân viên tự trả lời."""
 
     def __init__(self, row, token):

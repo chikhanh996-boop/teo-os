@@ -88,6 +88,18 @@ function inboxTab(list) {
       say.value = "";
       await redo();
     } }, icon("send"), "Gửi khách");
+    const pick = el("input", { type: "file", hidden: true, onchange: async () => {
+      const f = pick.files[0];
+      pick.value = "";
+      if (f?.size > 20_000_000) return toast("File quá 20 MB, bạn nén lại hoặc gửi link giúp nhé");
+      if (!f || !confirm(`Gửi "${f.name}" cho ${c.name || "khách"}?`)) return;
+      await busy(attach, "Đang gửi...", async () => {
+        const r = await fetch(`/api/customer-file?id=${c.id}&name=${encodeURIComponent(f.name)}`, { method: "POST", headers: { "X-Teo": "1" }, body: f });
+        if (!r.ok) throw new Error((await r.json()).error);
+      });
+      await redo();
+    } });
+    const attach = el("button", { type: "button", onclick: () => pick.click() }, icon("paperclip"), "Ảnh, file");
     const draft = el("button", { type: "button", onclick: async () => { say.value = (await busy(draft, "Đang soạn...", () => act("draft", { text: say.value }))).text; } }, icon("sparkles"), "Tèo soạn");
     const mode = options([["ai", "Bot trả lời"], ["human", "Mình trả lời, bot im"], ["off", "Bỏ qua khách này"]], c.mode);
     mode.ariaLabel = "Ai trả lời khách này";
@@ -95,7 +107,7 @@ function inboxTab(list) {
     const phone = el("input", { value: c.phone, type: "tel" }), email = el("input", { value: c.email, type: "email" }), note = el("textarea", { value: c.note, rows: 2 }), tags = el("input", { value: c.tags, placeholder: "khách sỉ, hẹn gọi lại" });
     const panel = el("div", { className: "lk-info", hidden: !info }, el("div", { className: "grid" }, field("Điện thoại", phone), field("Email", email)), field("Nhãn, cách nhau bằng dấu phẩy", tags), field("Ghi chú", note),
       el("div", { className: "lk-acts" }, btn("Lưu", async () => { await act("info", { phone: phone.value, email: email.value, note: note.value, tags: tags.value }); toast("Đã lưu"); }, "go"), el("span", { className: "grow" }),
-        btn([icon("trash-2"), "Xoá cuộc chat"], async () => { if (confirm("Xoá cuộc chat này khỏi Tèo? Không khôi phục được.")) { await act("delete"); state.customer = null; show("customers"); } }, "bad")));
+        !state.staff && btn([icon("trash-2"), "Xoá cuộc chat"], async () => { if (confirm("Xoá cuộc chat này khỏi Tèo? Không khôi phục được.")) { await act("delete"); state.customer = null; show("customers"); } }, "bad")));
     room.replaceChildren(
       el("div", { className: "lk-roomhead" },
         btn(icon("arrow-left", 18), () => { state.customer = null; current = null; box.classList.remove("reading"); blank(); drawPeople().catch(() => {}); }, "sq lk-back", "Về danh sách"),
@@ -105,13 +117,13 @@ function inboxTab(list) {
       panel,
       c.waiting && el("div", { className: "lk-wait" }, icon("hand", 16), el("span", { className: "grow" }, c.waiting), btn("Đã xem", async () => { await act("seen"); await redo(); })),
       log,
-      el("div", { className: "lk-say" }, say, el("div", { className: "lk-acts" }, send, draft, el("span", { className: "dim grow" }, "Bạn gửi tin thì bot tự nhường cuộc chat này."))));
+      el("div", { className: "lk-say" }, say, el("div", { className: "lk-acts" }, send, attach, pick, draft, el("span", { className: "dim grow" }, "Bạn gửi tin thì bot tự nhường cuộc chat này."))));
     open.log = async () => {
       const talks = await get("talks/" + c.id), mark = JSON.stringify(talks.at(-1) || 0) + talks.length;
       if (mark === last || current !== c) return;
       last = mark;
-      log.replaceChildren(...talks.map(t => el("div", { className: "msg " + t.who }, t.text, el("div", { className: "dim" }, `${WHO[t.who]} · ${time(t.created)} `,
-        t.who === "you" && btn("Dạy bot câu này", async () => { await act("teach", { talk: t.id }); toast("Bot đã học. Sửa lại được ở tab Bot, ô Thông tin."); }, "link")))));
+      log.replaceChildren(...talks.map(t => el("div", { className: "msg " + t.who }, t.text, el("div", { className: "dim" }, `${t.staff || WHO[t.who]} · ${time(t.created)} `,
+        t.who === "you" && !state.staff && !t.text.startsWith("[Đã gửi file ") && btn("Dạy bot câu này", async () => { await act("teach", { talk: t.id }); toast("Bot đã học. Sửa lại được ở tab Bot, ô Thông tin."); }, "link")))));
       log.scrollTop = log.scrollHeight;
       if (document.visibilityState === "visible") await act("read");
     };
@@ -140,7 +152,7 @@ function inboxTab(list) {
   blank();
   box.append(el("div", { className: "lk-side" },
     el("div", { className: "lk-find" }, el("div", { className: "lk-search" }, icon("search", 16), find), el("div", { className: "lk-filter" }, need, pick),
-      list.every(b => !b.active) && el("div", { className: "lk-warn late" }, icon("triangle-alert", 15), el("span", {}, "Các bot đang tắt. ", btn("Sang tab Bot để bật", toBots, "link")))),
+      list.every(b => !b.active) && el("div", { className: "lk-warn late" }, icon("triangle-alert", 15), el("span", {}, "Các bot đang tắt. ", !state.staff && btn("Sang tab Bot để bật", toBots, "link")))),
     people), room);
   return [box];
 }

@@ -78,7 +78,7 @@ function toolsPage(s, again) {
   draw();
   return el("div", { className: "tl-desk" }, side, el("div", { className: "tl-body" },
     el("div", { className: "bar-h row" }, title, btn([icon("plus"), " Thêm công cụ"], () => { state.toolAdd = !state.toolAdd; draw(); }, "go")),
-    el("label", { className: "tl-search" }, icon("search", 18), find), add, list));
+    el("label", { className: "tl-search" }, icon("search", 18), find), add, list, hooksCard(s, again)));
 }
 
 // ---------- Trình duyệt: Tèo dùng một cửa sổ riêng trên máy; trang này hiện ảnh chụp liên tục của nó và chuyển lại thao tác của bạn ----------

@@ -128,7 +128,7 @@ async function viewTasks() {
       return el("div", { className: "card wk-rep" }, el("div", { className: "wk-sumrow" }, taskTint("eye", "--accent2"),
         el("span", { className: "wk-it" }, el("strong", {}, w.name), el("small", { className: w.fails ? "late" : "" }, ["Theo dõi web", nameOf(WATCH, w.kind) + (w.value ? `: ${w.value}` : ""), `mỗi ${w.minutes} phút`, w.checked ? `xem lúc ${time(w.checked)}: ${w.note}` : "chưa xem lần nào"].join(" · "))), sw),
       el("a", { href: w.url, target: "_blank", rel: "noopener noreferrer" }, w.url),
-      el("div", { className: "row" }, tick("Nhờ AI tóm tắt khi có thay đổi (tốn 1 lượt AI)", w, path, "summary"), el("span", { className: "grow" }), now,
+      el("div", { className: "row" }, tick("Nhờ AI tóm tắt khi có thay đổi (tốn 1 lượt AI)", w, path, "summary"), tick("Xem bằng trình duyệt của Tèo (trang cần đăng nhập)", w, path, "login"), el("span", { className: "grow" }), now,
         btn("Xoá", async () => { if (await remove(path, `theo dõi "${w.name}"`)) await refresh(); }, "bad")));
     },
     task: t => {
@@ -198,15 +198,16 @@ async function viewTasks() {
       watch: () => {
         const name = el("input", { placeholder: "Ví dụ: Giá màn hình", required: true }), url = el("input", { type: "url", placeholder: "https://...", required: true }), on = options(WATCH, "change");
         const value = el("input"), minutes = el("input", { type: "number", min: 5, value: 60 }), valueField = field("", value);
+        const signed = check("Xem bằng trình duyệt của Tèo, nơi bạn đã đăng nhập trang này", false, () => {});
         on.onchange = () => {
           valueField.hidden = on.value === "change";
           valueField.firstChild.textContent = on.value === "price" ? "Báo khi giá dưới" : "Cụm chữ cần chờ";
           value.placeholder = on.value === "price" ? "900k, 1,2 triệu, $20" : "Còn hàng";
         };
         on.onchange();
-        return [[el("p", { className: "dim" }, "Tèo tự mở trang và so sánh, không tốn lượt AI. Không xem được trang cần đăng nhập hoặc trang chỉ hiện chữ sau khi chạy mã."),
-          el("div", { className: "grid" }, field("Tên", name), field("Link trang", url), field("Báo khi", on), valueField, field("Xem lại sau mỗi (phút)", minutes))], "Theo dõi",
-        async () => { await post("watches", { name: name.value, url: url.value, kind: on.value, value: on.value === "change" ? "" : value.value, minutes: Number(minutes.value) }); await done("rep"); }];
+        return [[el("p", { className: "dim" }, "Tèo tự mở trang và so sánh, không tốn lượt AI. Trang cần đăng nhập, hoặc chỉ hiện chữ sau khi chạy mã, thì bật ô bên dưới."),
+          el("div", { className: "grid" }, field("Tên", name), field("Link trang", url), field("Báo khi", on), valueField, field("Xem lại sau mỗi (phút)", minutes)), signed], "Theo dõi",
+        async () => { await post("watches", { name: name.value, url: url.value, kind: on.value, value: on.value === "change" ? "" : value.value, minutes: Number(minutes.value), login: signed.box.checked ? 1 : 0 }); await done("rep"); }];
       },
     };
     kind.onchange = () => {

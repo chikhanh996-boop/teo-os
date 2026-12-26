@@ -120,7 +120,7 @@ def running():
         return None
 
 
-def start(url="about:blank"):
+def start(url="about:blank", hidden=False):
     """Mở cửa sổ trình duyệt của Tèo nếu chưa mở."""
     with LOCK:
         if running():
@@ -132,7 +132,7 @@ def start(url="about:blank"):
         home = app.DATA / "browser"
         home.mkdir(exist_ok=True)
         (home / "DevToolsActivePort").unlink(missing_ok=True)
-        more = ["--headless=new"] if os.environ.get("TEO_HEADLESS") else []
+        more = ["--headless=new"] if hidden or os.environ.get("TEO_HEADLESS") else []
         subprocess.Popen([exe, f"--user-data-dir={home}", "--remote-debugging-port=0", "--no-first-run", "--no-default-browser-check", *more, url])
         for _ in range(60):
             time.sleep(0.25)
@@ -172,6 +172,34 @@ def safe(url):
     """Trang trong máy hoặc mạng nhà (kể cả chính Tèo) thì không đọc, không bấm."""
     files.check_public(url)
     return url
+
+
+def peek(url):
+    """Chữ của một trang, xem bằng tài khoản đã đăng nhập trong trình duyệt của Tèo, ở tab riêng rồi đóng."""
+    safe(url)
+    with LOCK:  # giữ khoá cả lượt: người dùng bấm mở trình duyệt đúng lúc này thì chờ vài giây
+        opened = start(hidden=True)
+        try:
+            tab = Tab(http("/json/new?about:blank", "PUT")["webSocketDebuggerUrl"])
+            try:
+                tab.send("Page.navigate", url=url)
+                tab.settle()
+                time.sleep(2)  # trang tự tải thêm chữ sau khi mở
+                got = tab.js("({url: location.href, login: [...document.querySelectorAll('input[type=password]')].some(i => i.offsetParent), text: document.body.innerText.slice(0, 200000)})")
+            finally:
+                with contextlib.suppress(OSError, ValueError):
+                    tab.send("Page.close")
+                tab.close()
+        finally:
+            if opened:
+                close()
+    safe(got["url"])
+    if got["login"]:
+        raise ValueError("trang đòi đăng nhập, mở trình duyệt của Tèo và đăng nhập lại")
+    text = "\n".join(filter(None, (x.strip() for x in got["text"].splitlines())))
+    if not text:
+        raise ValueError("trang không có chữ")
+    return text
 
 
 def look(n):

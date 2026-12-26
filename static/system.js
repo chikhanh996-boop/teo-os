@@ -9,7 +9,7 @@ const pageBox = (cls, ...kids) => el("div", { className: "pg " + cls }, ...kids)
 
 VIEWS.general = async () => {
   const mode = localStorage.getItem("teo-theme") || "auto";
-  const [s, g] = await Promise.all([get("settings"), get("gate")]);
+  const [s, g, soul] = await Promise.all([get("settings"), get("gate"), get("soul")]);
   if (state.view !== "general") return;
   const again = () => show("general"), brain = s.brains.find(b => b.id === s.brain), onOff = v => v ? "Đang bật" : "Đang tắt";
   const system = setCard("Hệ thống", "Trạng thái hiện tại của Tèo trên máy này.",
@@ -19,7 +19,7 @@ VIEWS.general = async () => {
     el("div", { className: "row", style: "margin-top:12px" }, btn([icon("cpu"), " Đổi bộ não"], () => goPage("models")), btn([icon("circle-user"), " Tài khoản"], () => goPage("account"))));
   const look = setCard("Giao diện", "Màu nền của Tèo trên thiết bị này.",
     el("div", { className: "seg" }, [["dark", "Tối"], ["light", "Sáng"], ["auto", "Tự động"]].map(([id, name]) => btn(name, () => { setTheme(id); again(); }, mode === id ? "on" : ""))));
-  main.replaceChildren(pageBox("", system, look, ...(g.remote
+  main.replaceChildren(pageBox("", system, soulCard(soul, again), look, ...(g.remote
     ? [pushCard(g), el("p", { className: "dim" }, "Truy cập từ xa và khởi động cùng Windows chỉ chỉnh được khi ngồi trước máy tính.")]
     : [linkCard(g, again), startCard(g, again)])));
 };

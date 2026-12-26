@@ -40,10 +40,11 @@ import knowledge
 import media
 import power
 import store
+import soul
 import updater
 from files import fold
 
-updater.app = store.app = markets.app = channels_more.app = extra.app = power.app = power.browser.app = jobs.app = gate.app = media.app = channels.app = connect.app = customers.app = knowledge.app = sys.modules[__name__]
+soul.app = updater.app = store.app = markets.app = channels_more.app = extra.app = power.app = power.browser.app = jobs.app = gate.app = media.app = channels.app = connect.app = customers.app = knowledge.app = sys.modules[__name__]
 
 ROOT = Path(__file__).resolve().parent
 DATA = Path(os.environ.get("TEO_DATA") or ROOT / "data")
@@ -82,6 +83,9 @@ NEW_COLUMNS = {
     "chats": {"person_id": "INTEGER REFERENCES people ON DELETE SET NULL", **extra.CHAT_COLUMNS},
     "memories": {"vault_id": "INTEGER"},
     "customers": {"tags": "TEXT DEFAULT ''"},
+    "talks": {"staff": "TEXT DEFAULT ''"},
+    "sessions": {"staff_id": "INTEGER REFERENCES staff ON DELETE CASCADE"},
+    "watches": {"login": "INTEGER DEFAULT 0"},
     "bots": {"hours": "TEXT DEFAULT ''"},
 }
 
@@ -607,8 +611,7 @@ def skills_for(role):
 def build_system(query, role_id=None, episode_id=None, job=False, local=False):
     role = one("SELECT * FROM roles WHERE id=?", role_id) if role_id else None
     parts = [
-        "Bạn là Tèo, trợ lý riêng của người dùng trong app Tèo OS. Vui tính vừa phải, nói gọn, làm được việc. "
-        "Trả lời bằng ngôn ngữ người dùng đang viết, xưng hô theo cách họ xưng. Không bịa số liệu; không biết thì nói không biết. "
+        soul.SHORT if role or job else soul.text(),  # đang đóng vai khác hoặc làm việc nền thì bản ngắn là đủ, đỡ tốn lượt AI
         "Bạn không xem được hình của video (ảnh thì xem được): đừng hứa. Với Gmail, Notion, cửa hàng... chỉ dùng được dịch vụ có trong mục đã kết nối (nếu có).",
         f"Bây giờ là {datetime.now():%A %d/%m/%Y %H:%M}.", ACTIONS if job else ACTIONS + "\n" + CHAT_ACTIONS]
     if role:
@@ -707,6 +710,7 @@ def run_action(a, urls, ctx):
     if op in ("add_loop", "add_watch"):
         a = {"prompt": "", "url": "", "kind": "change", "value": "", **a} if op == "add_watch" else {"prompt": "", **a}
         a["active"] = int(op == "add_watch")
+        a.pop("login", None)  # chỉ người dùng mới được cho xem bằng tài khoản đã đăng nhập
     id_ = insert(table, {k: v for k, v in a.items() if k != "done"})
     if op == "add_task" and ctx.get("chat"):  # nhớ ai nhờ để nhắc đúng người
         with db() as con:
@@ -727,7 +731,10 @@ def apply_actions(text, urls=frozenset(), ctx={}):
             continue
         for a in items if isinstance(items, list) else [items]:
             try:
+                if why := power.hook("before", a):
+                    raise ValueError(why)
                 got = run_action(a, urls, ctx)
+                power.hook("after", a)
                 results.append(got if got.startswith("[chọn: ") else "✅ " + got)
             except (KeyError, ValueError, TypeError, AttributeError, OSError, sqlite3.Error) as e:
                 results.append(f"⚠️ Chưa làm được {a.get('op') if isinstance(a, dict) else a}: {e}")
@@ -808,8 +815,11 @@ def work(system, messages, urls, choice=None, ctx=None):
         for a in reads[:8]:
             if ctx.get("plan") and a["op"] in power.OPS and a["op"] != "search_web":
                 label, result = f"📋 {a['op']}: bỏ qua, lượt này chỉ lập kế hoạch", "LỖI: lượt này chỉ lập kế hoạch, chưa được chạy gì"
+            elif why := power.hook("before", a):
+                label, result = f"⛔ {a['op']}: {why}", f"LỖI: {why}"
             else:
                 label, result = (yield from power.run(a, urls, ctx)) if a["op"] in power.OPS else look_up(a, urls, ctx)
+                power.hook("after", a)
             if isinstance(result, tuple):
                 result, images = result[0], images + result[1]
             parts.append(label)
@@ -1013,7 +1023,7 @@ def run_turn(chat, stream, urls, stopped, local=False, plan=False):
 # ---------- Máy chủ ----------
 
 STATIC = {"/": ("index.html", "text/html"), "/page-chat.css": ("page-chat.css", "text/css"), "/page-work.css": ("page-work.css", "text/css"), "/page-app.css": ("page-app.css", "text/css"), "/page-brain.css": ("page-brain.css", "text/css"), "/page-link.css": ("page-link.css", "text/css"), "/page-system.css": ("page-system.css", "text/css"), "/tasks.js": ("tasks.js", "text/javascript"), "/system.js": ("system.js", "text/javascript"), "/icons.js": ("icons.js", "text/javascript"), "/shell.js": ("shell.js", "text/javascript"), "/theme.js": ("theme.js", "text/javascript"), "/app.js": ("app.js", "text/javascript"), "/crew.js": ("crew.js", "text/javascript"), "/style.css": ("style.css", "text/css"),
-          "/teo.ico": ("teo.ico", "image/x-icon"), "/phone.js": ("phone.js", "text/javascript"), "/channels.js": ("channels.js", "text/javascript"), "/connect.js": ("connect.js", "text/javascript"), "/customers.js": ("customers.js", "text/javascript"), "/wiki.js": ("wiki.js", "text/javascript"), "/voice.js": ("voice.js", "text/javascript"), "/power.js": ("power.js", "text/javascript"), "/chat.js": ("chat.js", "text/javascript"), "/files.js": ("files.js", "text/javascript"), "/query.js": ("query.js", "text/javascript"), "/store.js": ("store.js", "text/javascript"), "/page-store.css": ("page-store.css", "text/css"), "/sw.js": ("sw.js", "text/javascript"),
+          "/teo.ico": ("teo.ico", "image/x-icon"), "/phone.js": ("phone.js", "text/javascript"), "/channels.js": ("channels.js", "text/javascript"), "/connect.js": ("connect.js", "text/javascript"), "/customers.js": ("customers.js", "text/javascript"), "/wiki.js": ("wiki.js", "text/javascript"), "/voice.js": ("voice.js", "text/javascript"), "/power.js": ("power.js", "text/javascript"), "/chat.js": ("chat.js", "text/javascript"), "/files.js": ("files.js", "text/javascript"), "/query.js": ("query.js", "text/javascript"), "/store.js": ("store.js", "text/javascript"), "/soul.js": ("soul.js", "text/javascript"), "/page-store.css": ("page-store.css", "text/css"), "/sw.js": ("sw.js", "text/javascript"),
           "/manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json"), "/icon-192.png": ("icon-192.png", "image/png"),
           "/icon-512.png": ("icon-512.png", "image/png")}
 # Từ xa không được đụng: những thứ mở rộng quyền đọc file hoặc nới lỏng bảo mật của máy.
@@ -1045,6 +1055,8 @@ class Handler(BaseHTTPRequestHandler):
         remote = self.server.remote
         self.session = gate.session_of(self.headers.get("Cookie")) if remote else None
         if not size.isdigit() or int(size) > (200_000 if self.path.startswith(("/v1/", "/hook/")) else 10_000 if remote and not self.session else 20_000_000):
+            self.close_connection = True
+            self.rfile.read(min(int(size), 1_000_000) if size.isdigit() else 0)  # bỏ bớt phần chưa đọc, lý do ở trên
             return self.reply({"error": "Nội dung quá lớn"}, 413)
         raw = self.rfile.read(int(size))
         # Trang web lạ mở trong cùng trình duyệt không được gọi vào đây: chặn tên máy lạ (DNS rebinding),
@@ -1079,10 +1091,13 @@ class Handler(BaseHTTPRequestHandler):
                     return self.reply(file.read_bytes(), kind={"woff2": "font/woff2", "css": "text/css", "svg": "image/svg+xml", "png": "image/png", "jpg": "image/jpeg", "webp": "image/webp"}[m[3]])
             if remote and (self.command, path) == ("POST", "/api/login"):
                 body = json.loads(raw)
-                got = gate.login(str(body.get("password", "")), str(body.get("code", "")), self.headers.get("User-Agent") or "")
+                got = gate.login(str(body.get("password", "")), str(body.get("code", "")), self.headers.get("User-Agent") or "", str(body.get("name", "")).strip())
                 return self.reply({"need_code": True}) if "need_code" in got else self.reply({"ok": True}, cookie=got["token"])
             if remote and not self.session:
                 return self.reply({"error": "Cần đăng nhập"}, 401)
+            self.staff = self.session["staff"] or "" if remote else ""
+            if remote and self.session["staff_id"] and not gate.staff_may(self.command, path, raw):
+                return self.reply({"error": "Tài khoản nhân viên chỉ dùng được hộp thư khách"}, 403)
             query = dict(urllib.parse.parse_qsl(query))
             if not remote and (self.command, path) == ("GET", "/oauth/callback"):
                 return self.reply(connect.callback(query), kind="text/html")
@@ -1098,6 +1113,8 @@ class Handler(BaseHTTPRequestHandler):
                 if remote:
                     raise ValueError("Mục này chỉ đổi được khi ngồi trước máy tính")
                 return self.reply(updater.install(raw))
+            if (self.command, path) == ("POST", "/api/customer-file"):
+                return self.reply(customers.send_file(int(query["id"]), query["name"], raw, self.staff))
             if (self.command, path) == ("POST", "/api/hear"):
                 return self.reply({"text": media.hear_raw(raw)})
             body = json.loads(raw) if raw else {}
@@ -1130,7 +1147,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply({"app": "teo-os"})
         if call == ("GET", "gate"):
             return self.reply(gate.status(self.session, self.server.remote))
-        if self.command == "POST" and name in gate.LOCAL_ONLY | {"logout", "push-on", "push-off", "push-test"}:
+        if self.command == "POST" and name in gate.LOCAL_ONLY | {"logout", "leave", "push-on", "push-off", "push-test"}:
             return self.reply(gate.handle(name, body, self.session))
         if call == ("GET", "security"):
             return self.reply(rows("SELECT * FROM security ORDER BY id DESC LIMIT 200"))
@@ -1143,13 +1160,13 @@ class Handler(BaseHTTPRequestHandler):
         if self.command == "POST" and name in connect.LOCAL_ONLY:
             return self.reply(connect.handle(name, body))
         if call == ("GET", "bots"):
-            return self.reply(customers.status())
+            return self.reply([{k: b[k] for k in ("id", "name", "channel", "active")} for b in customers.status()] if self.staff else customers.status())
         if call == ("GET", "customers"):
             return self.reply(customers.people(query.get("q", "").strip(), query.get("bot", "")))
         if call == ("GET", "talks"):
-            return self.reply(rows("SELECT id,who,text,created FROM (SELECT * FROM talks WHERE customer_id=? ORDER BY id DESC LIMIT 300) ORDER BY id", int(arg)))
+            return self.reply(rows("SELECT id,who,text,created,staff FROM (SELECT * FROM talks WHERE customer_id=? ORDER BY id DESC LIMIT 300) ORDER BY id", int(arg)))
         if self.command == "POST" and name in {"bot", "bot-try", "customer"}:
-            return self.reply(customers.handle(name, body))
+            return self.reply(customers.handle(name, body, self.staff))
         if call == ("GET", "knowledge"):
             return self.reply(knowledge.status())
         if call == ("GET", "graph"):
@@ -1195,6 +1212,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(media.samples(int(arg)))
         if call == ("POST", "shot-image"):
             return self.reply(media.draw_shot(int(arg)))
+        if call == ("GET", "soul"):
+            return self.reply({"text": soul.text(), "default": soul.SOUL})
+        if call == ("POST", "soul"):
+            return self.reply(soul.save(body))
         if call == ("GET", "settings"):
             return self.reply({"folder": str(folder()), "bg": get_set("bg"), "bg_model": get_set("bg_model"), "fallback": get_set("fallback"), "effort": get_set("effort"), "brain": current_brain(), "brains": [
                 {"id": b, "name": v["name"], "keys": v.get("keys", ""), "model": model_of(b), "url": get_set("custom_url") if b == "custom" else None, "has_key": bool(get_set("key:" + b)),
@@ -1396,6 +1417,7 @@ def main():
     if sys.stdout is None:  # pythonw không có cửa sổ lệnh
         sys.stdout = sys.stderr = open(DATA / "teo.log", "a", encoding="utf-8", buffering=1)
     init_db()
+    soul.seed()
     try:
         server = Server(("127.0.0.1", PORT), Handler)
     except OSError as e:

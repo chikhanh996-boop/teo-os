@@ -10,7 +10,9 @@ import traceback
 import unicodedata
 from datetime import datetime, timedelta
 
+import browser
 import files
+import power
 from files import fold
 
 app = None  # app.py gán chính nó vào đây, vì app.py chạy trực tiếp nên import ngược sẽ ra bản thứ hai
@@ -37,7 +39,7 @@ TABLES = {
     "flows": ["name", "description", "steps"],
     "teams": ["name", "goal", "lead_id", "member_ids"],
     "loops": ["name", "prompt", "run_by", "minutes", "active", "can_write", "criteria", "quiet", "max_day", "notify"],
-    "watches": ["name", "url", "kind", "value", "minutes", "active", "summary"],
+    "watches": ["name", "url", "kind", "value", "minutes", "active", "summary", "login"],
     "jobs": ["title", "detail", "criteria", "run_by", "priority", "needs_review", "can_write", "after_id"],
 }
 MAX_WORKERS = 2
@@ -457,7 +459,9 @@ def judge_page(w, text):
 
 def look(w):
     try:
-        text = files.fetch(w["url"])
+        if w["login"] and not power.switched("browser"):
+            raise ValueError("mục Trình duyệt đang tắt, bật ở trang Trình duyệt")
+        text = browser.peek(w["url"]) if w["login"] else files.fetch(w["url"])
         hit, state = judge_page(w, text)
         with app.db() as con:
             ok = con.execute("UPDATE watches SET state=?, checked=?, fails=0, note=? WHERE id=? AND state=?",
