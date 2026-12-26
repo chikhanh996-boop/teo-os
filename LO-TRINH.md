@@ -25,6 +25,7 @@ Lập ngày 25/12/2026 từ README và 38 tài liệu của Javis 0.786. Tài li
 - [x] Đợt 15: linh hồn của Tèo (sửa được trong Cài đặt), trợ lý Tèo Em chăm khách, gửi ảnh và file cho khách, tài khoản nhân viên, theo dõi trang cần đăng nhập, lệnh tự chạy trước và sau mỗi công cụ
 - [x] Đợt 16: linh vật Tèo, nét mặt theo việc đang làm
 - [x] Đợt 17: Zalo Bot trả lời trong nhóm; bot nói chuyện tự do đọc được file khách gửi, làm Word, Excel gửi lại, thả cảm xúc (Telegram) và gửi sticker (Zalo)
+- [x] Đợt 18: bot khách trả lời mọi lĩnh vực xem được ảnh, nghe tin thoại, tra mạng kèm nguồn, nhắc hẹn trong cuộc chat (một lần, hằng ngày, hằng tuần), nhớ điều hữu ích về từng người; chủ xem và sửa phần nhớ trong hồ sơ khách.
 - [x] Nhóm 9, nâng cao: chạy lệnh, trình duyệt riêng, điều khiển máy (đều phải bấm Cho phép), plugin, tìm trên mạng, cửa sổ lệnh, lệnh `teo`, webhook và API, đếm token, hoàn tác dữ liệu, bộ não Grok API, ChatGPT qua Codex, Ollama trên máy
 - [x] Đợt 10, dùng hằng ngày: lệnh gạch chéo, /plan, /goal, /compact, nút trả lời, hàng chờ, nhóm chat, tìm trong mọi cuộc chat, ghim và đổi tên; trang Tài liệu sửa, xem ảnh và video, đổi tên, xoá, tải .zip; ô đánh dấu trong ghi chú; thùng rác 30 ngày; trí nhớ theo kho; nhận và xuất skill; mức suy nghĩ; MCP chạy bằng lệnh trên máy
 - [x] Đợt 11: giao diện bố trí lại theo Javis OS (menu nhóm, sáng và tối, từng trang), trang Tài nguyên máy, nhật ký bảo mật, Excel đời cũ .xls, bộ não tự điền địa chỉ (chuẩn OpenAI), nghe video YouTube không có phụ đề (chưa thử với video thật), bộ cài cho máy khác

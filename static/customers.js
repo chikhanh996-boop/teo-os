@@ -104,9 +104,9 @@ function inboxTab(list) {
     const mode = options([["ai", "Bot trả lời"], ["human", "Mình trả lời, bot im"], ["off", "Bỏ qua khách này"]], c.mode);
     mode.ariaLabel = "Ai trả lời khách này";
     mode.onchange = async () => { await act("mode", { value: mode.value }); await redo(); };
-    const phone = el("input", { value: c.phone, type: "tel" }), email = el("input", { value: c.email, type: "email" }), note = el("textarea", { value: c.note, rows: 2 }), tags = el("input", { value: c.tags, placeholder: "khách sỉ, hẹn gọi lại" });
-    const panel = el("div", { className: "lk-info", hidden: !info }, el("div", { className: "grid" }, field("Điện thoại", phone), field("Email", email)), field("Nhãn, cách nhau bằng dấu phẩy", tags), field("Ghi chú", note),
-      el("div", { className: "lk-acts" }, btn("Lưu", async () => { await act("info", { phone: phone.value, email: email.value, note: note.value, tags: tags.value }); toast("Đã lưu"); }, "go"), el("span", { className: "grow" }),
+    const phone = el("input", { value: c.phone, type: "tel" }), email = el("input", { value: c.email, type: "email" }), note = el("textarea", { value: c.note, rows: 2 }), memory = el("textarea", { value: c.memory, rows: 4 }), tags = el("input", { value: c.tags, placeholder: "khách sỉ, hẹn gọi lại" });
+    const panel = el("div", { className: "lk-info", hidden: !info }, el("div", { className: "grid" }, field("Điện thoại", phone), field("Email", email)), field("Nhãn, cách nhau bằng dấu phẩy", tags), field("Ghi chú", note), field("Bot tự nhớ, mỗi dòng một điều, sửa hay xoá được", memory),
+      el("div", { className: "lk-acts" }, btn("Lưu", async () => { await act("info", { phone: phone.value, email: email.value, note: note.value, tags: tags.value, memory: memory.value }); toast("Đã lưu"); }, "go"), el("span", { className: "grow" }),
         !state.staff && btn([icon("trash-2"), "Xoá cuộc chat"], async () => { if (confirm("Xoá cuộc chat này khỏi Tèo? Không khôi phục được.")) { await act("delete"); state.customer = null; show("customers"); } }, "bad")));
     room.replaceChildren(
       el("div", { className: "lk-roomhead" },

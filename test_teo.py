@@ -1143,6 +1143,96 @@ class Customers(unittest.TestCase):
         self.assertIn("noi dung file", self.asked[0][1][-1]["content"])
         self.assertIn("[Khách gửi file de.txt]", self.asked[0][1][-1]["content"])
 
+    def zalo(self, kind="text", chat="PRIVATE", **more):
+        Fake.inbox.put({"event_name": f"message.{kind}.received", "message": {"message_id": os.urandom(4).hex(), "date": int(time.time() * 1000), "from": {"id": "z1", "display_name": "Hoa"},
+                                                                            "chat": {"id": "g1" if chat == "GROUP" else "z1", "chat_type": chat}, **more}})
+
+    def open_bot(self):
+        id_ = self.bot("zalo", on=False)
+        customers.handle("bot", {"id": id_, "open": True, "active": True})
+        self.wait(lambda: customers.bots[id_].state == "on")
+        return id_
+
+    def test_sees_and_hears(self):
+        """Ảnh tới được AI và còn xem lại được ở câu sau; tin thoại thành chữ, hai tin không lẫn nhau. Bot thường thì vẫn báo chủ."""
+        for name, fake in (("shrink", lambda *_: "JPEG"), ("hear_raw", lambda _, said=["mai mấy giờ họp", "họp ở đâu"]: said.pop(0))):
+            self.addCleanup(setattr, media, name, getattr(media, name))
+            setattr(media, name, fake)
+        self.addCleanup(setattr, channels.Bot, "download", channels.Bot.download)
+        channels.Bot.download = lambda *_: b"x"
+        self.brain("Dạ")
+        id_ = self.open_bot()
+        self.zalo("image", photo_url="https://a.vn/x", caption="bài này sao")
+        self.wait(lambda: len(self.sent()) == 1)
+        self.assertEqual([p[1] for p in self.asked[0][1][-1]["images"]], ["JPEG"])
+        self.assertIn("[Khách gửi ảnh]", self.asked[0][1][-1]["content"])
+        self.assertEqual(self.customer()["waiting"], "")
+        self.zalo("voice", voice_url="https://a.vn/y")
+        self.zalo("voice", voice_url="https://a.vn/z")
+        self.wait(lambda: any("họp ở đâu" in t["text"] for t in app.rows("SELECT text FROM talks")))
+        self.wait(lambda: self.asked[-1][1][-1]["role"] == "user" and "họp ở đâu" in self.asked[-1][1][-1]["content"])
+        self.assertIn("🎤 mai mấy giờ họp", self.asked[-1][1][-1]["content"])
+        self.assertTrue(self.asked[-1][1][-1]["images"])
+        customers.handle("bot", {"id": id_, "open": False})
+        self.zalo("image", photo_url="https://a.vn/x")
+        self.wait(lambda: self.customer()["waiting"])
+
+    def test_searches_web(self):
+        """Bot xin tìm: chỉ câu tìm ra ngoài, kết quả quay lại cho AI, khách không thấy dòng lệnh. Bot thường không tìm được."""
+        asked = []
+
+        def search(a, urls, ctx):
+            asked.append(a["query"])
+            yield {"wait": 1}
+            return "nhãn", "vàng 90 triệu https://a.vn"
+        self.addCleanup(setattr, power, "search", power.search)
+        power.search = search
+        self.brain("[TÌM: giá vàng hôm nay]", "Dạ 90 triệu [TÌM: nữa]")
+        id_ = self.open_bot()
+        self.zalo(text="giá vàng?")
+        self.wait(self.sent)
+        self.assertEqual(self.sent(), ["Dạ 90 triệu"])
+        self.assertEqual(len(asked), 1)
+        self.assertTrue(asked[0].startswith("giá vàng hôm nay"))
+        self.assertIn("vàng 90 triệu", self.asked[1][1][-1]["content"])
+        customers.handle("bot", {"id": id_, "open": False})
+        self.brain("Dạ [TÌM: x]")
+        self.zalo(text="nữa")
+        self.wait(lambda: len(self.sent()) == 2)
+        self.assertEqual(len(asked), 1)
+
+    def test_reminders_and_memory(self):
+        """Đặt nhắc, nhớ, quên trong đúng cuộc chat; tới giờ gửi một lần; quá khứ thì nói thật; bot im thì báo chủ."""
+        soon = (datetime.now() + timedelta(days=1)).strftime("%Y-%m-%d %H:%M")
+        self.brain(f"Dạ em nhắc nha\n[NHẮC: {soon} | họp nhóm | hằng ngày]\n[NHẮC: {soon} | mua đèn]\n[NHỚ: Hoa | học kế toán]", "Dạ\n[NHẮC: 2020-01-01 08:00 | cũ]\n[QUÊN: kế toán]")
+        self.open_bot()
+        self.zalo(text="nhắc họp giúp")
+        self.wait(self.sent)
+        self.assertEqual(self.sent(), ["Dạ em nhắc nha"])
+        self.assertEqual(self.customer()["memory"], "- Hoa: học kế toán")
+        self.zalo(text="quên đi")
+        self.wait(lambda: len(self.sent()) == 2)
+        self.assertIn("- Hoa: học kế toán", self.asked[1][0])
+        self.assertIn("mua đèn", self.asked[1][0])
+        self.assertIn("chưa đặt được lời nhắc", self.sent()[1])
+        self.assertEqual(self.customer()["memory"], "")
+        customers.tick()
+        self.assertEqual(len(self.sent()), 2)
+        with app.db() as con:
+            con.execute("UPDATE reminders SET due=?", ((datetime.now() - timedelta(minutes=1)).strftime("%Y-%m-%dT%H:%M"),))
+        customers.tick()
+        customers.tick()
+        self.assertEqual(sorted(self.sent()[2:]), ["⏰ Nhắc hẹn: họp nhóm", "⏰ Nhắc hẹn: mua đèn"])
+        left = app.rows("SELECT * FROM reminders")
+        self.assertEqual([r["text"] for r in left], ["họp nhóm"])
+        self.assertGreater(left[0]["due"], app.now())
+        self.act("mode", value="off")
+        with app.db() as con:
+            con.execute("UPDATE reminders SET due=?", (app.now(),))
+        customers.tick()
+        self.assertEqual(len(self.sent()), 4)
+        self.assertIn("chưa gửi được", self.customer()["waiting"])
+
     def test_feelings(self):
         """Telegram thả biểu tượng vào đúng tin khách; Zalo gửi sticker, không hai lần liền; tên lạ thì bỏ."""
         self.brain("Dạ vui quá\n[THẢ: Tim]", "Dạ [THẢ: nổ tung]")
