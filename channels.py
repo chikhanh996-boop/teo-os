@@ -28,7 +28,7 @@ CHANNELS = {
 LOCAL_ONLY = {"channel", "person", "channel-tools"}  # ai được nhắn với Tèo chỉ đổi được khi ngồi trước máy tính
 MAX_FILE = 20_000_000
 WAIT = 25  # giây chờ tin mỗi lượt hỏi
-ZALO_FILES = {".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".rtf", ".txt", ".csv", ".zip", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".mp3", ".m4a", ".wav", ".mp4", ".mov"}
+ZALO_FILES = {".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".rtf", ".txt", ".csv", ".zip", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".mp3", ".m4a", ".aac", ".wav", ".mp4", ".mov"}
 HELP = """Tèo đây! Cứ nhắn như chat bình thường, gửi ảnh, tin thoại, file văn bản, Word, Excel hay PDF cũng được. Lệnh nhanh:
 /new - bắt đầu cuộc chat mới
 /stop - dừng câu đang làm
@@ -404,6 +404,8 @@ class Bot:
         if kind in files.IMAGES and kind != ".gif" and len(raw) < 10_000_000:
             method, field = "sendPhoto", "photo"
         elif kind in (".mp3", ".ogg", ".oga", ".m4a") and self.channel == "telegram":
+            method, field = "sendVoice", "voice"
+        elif kind == ".aac" and self.channel == "zalo":  # tin thoại Zalo chỉ nhận đuôi này
             method, field = "sendVoice", "voice"
         r = upload(self.channel, self.token, method, {"chat_id": user}, field, name, raw)
         if not r.get("ok"):

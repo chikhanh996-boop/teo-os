@@ -1,13 +1,18 @@
-"""Làm file Word, Excel, chữ thường từ nội dung AI viết (markdown đơn giản)."""
+"""Làm file Word, PDF, PowerPoint, Excel, chữ thường từ nội dung AI viết (markdown đơn giản)."""
+import html
 import io
+import math
+import os
 import re
+import subprocess
 import sys
+import tempfile
 import zipfile
 from pathlib import Path
 from xml.sax.saxutils import escape
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
-KINDS = {".docx", ".xlsx", ".txt"}
+KINDS = {".docx", ".pdf", ".pptx", ".xlsx", ".txt"}
 W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
 HEAD = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
 FIXED = {
@@ -107,6 +112,125 @@ def xlsx(text):
     return raw.getvalue()
 
 
+CSS = """@page{size:A4;margin:20mm 18mm}body{font:12.5pt/1.5 "Times New Roman",serif}h1{font-size:20pt}h2{font-size:16pt}h3{font-size:14pt}h1,h2,h3{break-after:avoid}
+p{margin:0 0 8px}.i{padding-left:1.6em;text-indent:-1.2em}table{border-collapse:collapse;width:100%;margin:8px 0 14px}td{border:1px solid #888;padding:4px 7px;vertical-align:top}tr{break-inside:avoid}tr:first-child{font-weight:bold;background:#eee}"""
+
+
+def inline(text):
+    return re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", html.escape(text))
+
+
+def pdf(text):
+    """Dựng trang web tạm (chữ đã khoá mã HTML) rồi nhờ Edge hoặc Chrome in ra PDF."""
+    body = []
+    for kind, x in blocks(text):
+        if kind == "table":
+            body.append("<table>" + "".join("<tr>" + "".join(f"<td>{inline(c)}</td>" for c in row) + "</tr>" for row in x) + "</table>")
+        elif m := re.match(r"\s*(#{1,6})\s+(.+)", x):
+            body.append(f"<h{min(len(m[1]), 3)}>{inline(m[2])}</h{min(len(m[1]), 3)}>")
+        elif m := re.match(r"\s*([-*+•]|\d+[.)])\s+(.+)", x):
+            body.append(f'<p class="i">{m[1] if m[1][0].isdigit() else "•"}&nbsp; {inline(m[2])}</p>')
+        elif not re.fullmatch(r"\s*([-*_])\1{2,}\s*", x):
+            body.append(f"<p>{inline(x.strip())}</p>")
+    exe = next((p for base in ("ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA") for p in (Path(os.environ.get(base, "")) / r"Microsoft\Edge\Application\msedge.exe", Path(os.environ.get(base, "")) / r"Google\Chrome\Application\chrome.exe") if p.is_file()), None)
+    if not exe:
+        raise ValueError("máy không có Edge hay Chrome để làm PDF")
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as box:
+        page, out = Path(box) / "trang.html", Path(box) / "ra.pdf"
+        page.write_text(f'<!doctype html><html lang="vi"><meta charset="utf-8"><style>{CSS}</style>{"".join(body)}', encoding="utf-8")
+        try:
+            subprocess.run([str(exe), "--headless=new", "--disable-gpu", "--no-first-run", f"--user-data-dir={Path(box) / 'ho-so'}", "--no-pdf-header-footer", f"--print-to-pdf={out}", page.as_uri()],
+                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        except subprocess.TimeoutExpired:
+            raise ValueError("làm PDF quá lâu") from None
+        if not out.is_file():
+            raise ValueError("không in được PDF")
+        return out.read_bytes()
+
+
+NS = 'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"'
+TREE = '<p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>'
+REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/"
+FILL = '<a:solidFill><a:schemeClr val="phClr"/></a:solidFill>'
+THEME = ('<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="Teo"><a:themeElements><a:clrScheme name="Teo">'
+         + "".join(f'<a:{n}><a:srgbClr val="{v}"/></a:{n}>' for n, v in zip(("dk1", "lt1", "dk2", "lt2", "accent1", "accent2", "accent3", "accent4", "accent5", "accent6", "hlink", "folHlink"),
+                                                                          ("1F2937", "FFFFFF", "16324F", "F3F4F6", "E0752D", "16324F", "2A9D8F", "E9C46A", "8D99AE", "6D597A", "1D4ED8", "6D28D9")))
+         + '</a:clrScheme><a:fontScheme name="Teo">' + "".join(f'<a:{n}><a:latin typeface="Segoe UI"/><a:ea typeface=""/><a:cs typeface=""/></a:{n}>' for n in ("majorFont", "minorFont"))
+         + f'</a:fontScheme><a:fmtScheme name="Teo"><a:fillStyleLst>{FILL * 3}</a:fillStyleLst><a:lnStyleLst>' + f'<a:ln w="9525">{FILL}</a:ln>' * 3
+         + "</a:lnStyleLst><a:effectStyleLst>" + "<a:effectStyle><a:effectLst/></a:effectStyle>" * 3 + f"</a:effectStyleLst><a:bgFillStyleLst>{FILL * 3}</a:bgFillStyleLst></a:fmtScheme></a:themeElements></a:theme>")
+
+
+def rels(*to):
+    return '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' + "".join(f'<Relationship Id="rId{i}" Type="{REL}{t}" Target="{f}"/>' for i, (t, f) in enumerate(to, 1)) + "</Relationships>"
+
+
+def box(id_, name, x, y, w, h, paras="", fill="", anchor="t"):
+    """Một khung trên trang chiếu, kích thước tính bằng phần trăm cm."""
+    at = "".join(f'<a:{n} {a}="{p * 3600}" {b}="{q * 3600}"/>' for n, a, p, b, q in (("off", "x", x, "y", y), ("ext", "cx", w, "cy", h)))
+    return (f'<p:sp><p:nvSpPr><p:cNvPr id="{id_}" name="{name}"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm>{at}</a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom>'
+            + (f'<a:solidFill><a:schemeClr val="{fill}"/></a:solidFill>' if fill else "<a:noFill/>") + f'</p:spPr><p:txBody><a:bodyPr wrap="square" anchor="{anchor}"/><a:lstStyle/>{paras or "<a:p><a:endParaRPr/></a:p>"}</p:txBody></p:sp>')
+
+
+def para(text, size, color="tx1", bold=False, bullet=False):
+    out = f'<a:p><a:pPr{" marL=" + chr(34) + "342900" + chr(34) + " indent=" + chr(34) + "-342900" + chr(34) if bullet else ""}><a:spcAft><a:spcPts val="800"/></a:spcAft>' + ('<a:buChar char="•"/>' if bullet else "<a:buNone/>") + "</a:pPr>"
+    for part in re.split(r"(\*\*.+?\*\*)", text):
+        strong = bold or part[:2] == "**" and len(part) > 4
+        if part:
+            out += f'<a:r><a:rPr lang="vi-VN" sz="{size}00" b="{int(strong)}"><a:solidFill><a:schemeClr val="{color}"/></a:solidFill></a:rPr><a:t>{escape(part.replace("**", ""))}</a:t></a:r>'
+    return out + "</a:p>"
+
+
+def pptx(text):
+    """Mỗi dòng # là một trang chiếu, trang dài thì tự chia. shortcut: bảng thành dòng chữ, làm bảng thật khi có người cần."""
+    pages = []
+    for kind, x in blocks(text):
+        if kind == "line" and (m := re.match(r"\s*#{1,6}\s+(.+)", x)):
+            pages.append((m[1].replace("**", ""), []))
+            continue
+        pages or pages.append(("", []))
+        for line in [" | ".join(r) for r in x] if kind == "table" else [x.strip()]:
+            if re.fullmatch(r"([-*_])\1{2,}", line):
+                continue
+            rows = pages[-1][1]
+            if sum(math.ceil(len(t) / 60) for t, _ in rows) + math.ceil(len(line) / 60) > 13 and rows:
+                pages.append((pages[-1][0], rows := []))
+            m = re.match(r"([-+•]|\*(?!\*))\s+(.+)", line)
+            rows.append((m[2], True) if m else (line, False))
+    slides = []
+    for i, (title, rows) in enumerate(pages[:60]):
+        if not i and len(pages) > 1 and len(rows) <= 3:
+            shapes = (box(2, "Nền", 0, 0, 3387, 1905, fill="tx2") + box(3, "Vạch", 250, 1130, 500, 12, fill="accent1") + box(4, "Tiêu đề", 220, 450, 2900, 640, para(title, 44 if len(title) < 60 else 32, "bg1", True), anchor="b")
+                      + box(5, "Phụ đề", 220, 1180, 2900, 450, "".join(para(t, 20, "bg1") for t, _ in rows)))
+        else:
+            size = 24 if sum(math.ceil(len(t) / 60) for t, _ in rows) <= 8 else 18
+            shapes = (box(2, "Vạch", 0, 0, 40, 1905, fill="accent1") + box(3, "Tiêu đề", 150, 90, 3080, 260, para(title, 32 if len(title) < 60 else 24, "tx2", True), anchor="ctr")
+                      + box(4, "Nội dung", 150, 400, 3080, 1380, "".join(para(t, size, bullet=b) for t, b in rows)))
+        slides.append(f'<p:sld {NS}><p:cSld><p:spTree>{TREE}{shapes}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>')
+    n, app_type = len(slides), "application/vnd.openxmlformats-officedocument."
+    parts = {
+        "[Content_Types].xml": '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+        + "".join(f'<Override PartName="/ppt/{f}.xml" ContentType="{app_type}{t}+xml"/>' for f, t in [("presentation", "presentationml.presentation.main"), ("slideMasters/slideMaster1", "presentationml.slideMaster"),
+                  ("slideLayouts/slideLayout1", "presentationml.slideLayout"), ("theme/theme1", "theme"), *((f"slides/slide{i}", "presentationml.slide") for i in range(1, n + 1))]) + "</Types>",
+        "_rels/.rels": rels(("officeDocument", "ppt/presentation.xml")),
+        "ppt/presentation.xml": f'<p:presentation {NS}><p:sldMasterIdLst><p:sldMasterId id="2147483648" r:id="rId1"/></p:sldMasterIdLst><p:sldIdLst>' + "".join(f'<p:sldId id="{255 + i}" r:id="rId{i + 1}"/>' for i in range(1, n + 1))
+        + '</p:sldIdLst><p:sldSz cx="12192000" cy="6858000"/><p:notesSz cx="6858000" cy="9144000"/></p:presentation>',
+        "ppt/_rels/presentation.xml.rels": rels(("slideMaster", "slideMasters/slideMaster1.xml"), *(("slide", f"slides/slide{i}.xml") for i in range(1, n + 1))),
+        "ppt/slideMasters/slideMaster1.xml": f'<p:sldMaster {NS}><p:cSld><p:bg><p:bgPr><a:solidFill><a:schemeClr val="bg1"/></a:solidFill><a:effectLst/></p:bgPr></p:bg><p:spTree>{TREE}</p:spTree></p:cSld><p:clrMap bg1="lt1" tx1="dk1" bg2="lt2" tx2="dk2" '
+        + " ".join(f'{c}="{c}"' for c in ("accent1", "accent2", "accent3", "accent4", "accent5", "accent6", "hlink", "folHlink")) + '/><p:sldLayoutIdLst><p:sldLayoutId id="2147483649" r:id="rId1"/></p:sldLayoutIdLst></p:sldMaster>',
+        "ppt/slideMasters/_rels/slideMaster1.xml.rels": rels(("slideLayout", "../slideLayouts/slideLayout1.xml"), ("theme", "../theme/theme1.xml")),
+        "ppt/slideLayouts/slideLayout1.xml": f'<p:sldLayout {NS} type="blank"><p:cSld name="Trống"><p:spTree>{TREE}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sldLayout>',
+        "ppt/slideLayouts/_rels/slideLayout1.xml.rels": rels(("slideMaster", "../slideMasters/slideMaster1.xml")),
+        "ppt/theme/theme1.xml": THEME,
+    }
+    for i, xml in enumerate(slides, 1):
+        parts[f"ppt/slides/slide{i}.xml"], parts[f"ppt/slides/_rels/slide{i}.xml.rels"] = xml, rels(("slideLayout", "../slideLayouts/slideLayout1.xml"))
+    raw = io.BytesIO()
+    with zipfile.ZipFile(raw, "w", zipfile.ZIP_DEFLATED) as z:
+        for name, xml in parts.items():
+            z.writestr(name, HEAD + xml)
+    return raw.getvalue()
+
+
 def make(name, text):
     """Trả về (tên file, nội dung). Đuôi lạ thì thành Word."""
     text = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]", "", text).strip()
@@ -115,4 +239,4 @@ def make(name, text):
     name = re.sub(r'[\\/:*?"<>|\x00-\x1f]', "_", name).strip(" .")
     stem, kind = Path(name).stem[:80].strip(" .") or "tai-lieu", Path(name).suffix.lower()
     kind = kind if kind in KINDS else ".docx"
-    return stem + kind, {".docx": docx, ".xlsx": xlsx, ".txt": lambda t: ("\ufeff" + t).encode()}[kind](text)
+    return stem + kind, {".docx": docx, ".pdf": pdf, ".pptx": pptx, ".xlsx": xlsx, ".txt": lambda t: ("\ufeff" + t).encode()}[kind](text)

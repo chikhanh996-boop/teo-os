@@ -304,14 +304,22 @@ def speak(text):
         return to_mp3(wav)
 
 
-def to_mp3(wav):
+def ffmpeg(*args, raw=b""):
     try:
-        done = subprocess.run(["ffmpeg", "-v", "error", "-i", str(wav), "-b:a", "96k", "-f", "mp3", "-"], capture_output=True, stdin=subprocess.DEVNULL, timeout=120, creationflags=NO_WINDOW)
+        done = subprocess.run(["ffmpeg", "-v", "error", *args, "-"], capture_output=True, input=raw, timeout=120, creationflags=NO_WINDOW)
     except FileNotFoundError:
         raise ValueError("máy chưa có ffmpeg") from None
     if done.returncode:
         raise ValueError("không tạo được file tiếng")
     return done.stdout
+
+
+def to_mp3(wav):
+    return ffmpeg("-i", str(wav), "-b:a", "96k", "-f", "mp3")
+
+
+def to_aac(mp3):
+    return ffmpeg("-i", "-", "-ac", "1", "-b:a", "64k", "-f", "adts", raw=mp3)
 
 
 def note(text):

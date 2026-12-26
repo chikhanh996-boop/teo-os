@@ -16,6 +16,7 @@ import threading
 import time
 import sys
 import unittest
+from xml.etree import ElementTree
 import zipfile
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -1139,7 +1140,7 @@ class Customers(unittest.TestCase):
         Fake.inbox.put({"event_name": "message.text.received", "message": {"message_id": "t", "date": int(time.time() * 1000), "text": "@Lan tóm tắt giúp", "from": {"id": "z1", "display_name": "Hoa"}, "chat": {"id": "g1", "chat_type": "GROUP"}}})
         self.wait(lambda: self.customer() and self.customer()["waiting"])
         self.act("mode", value="ai")
-        self.wait(self.sent)
+        self.wait(lambda: self.asked)
         self.assertIn("noi dung file", self.asked[0][1][-1]["content"])
         self.assertIn("[Khách gửi file de.txt]", self.asked[0][1][-1]["content"])
 
@@ -1238,6 +1239,48 @@ class Customers(unittest.TestCase):
         self.assertEqual(len(self.sent()), 4)
         self.assertIn("chưa gửi được", self.customer()["waiting"])
 
+    def test_seen_voice_report(self):
+        """Nhóm: báo đã xem một lần rồi mới trả lời. [NÓI] thành tin thoại .aac. Bản tin tới giờ thì AI viết rồi gửi, tối đa 3 bản."""
+        for name, fake in (("speak", lambda t: b"mp3 " + t.encode()), ("to_aac", lambda raw: b"aac " + raw)):
+            self.addCleanup(setattr, media, name, getattr(media, name))
+            setattr(media, name, fake)
+        soon = (datetime.now() + timedelta(days=1)).strftime("%Y-%m-%d %H:%M")
+        self.brain("Dạ em đọc nè\n[NÓI]" + f"\n[BẢN TIN: {soon} | giá vàng | hằng ngày]" * 4, "Vàng 90 triệu\n[NHẮC: 2030-01-01 08:00 | x]")
+        self.open_bot()
+        self.zalo(chat="GROUP", text="@Lan đọc đi")
+        self.wait(lambda: self.customer() and self.customer()["waiting"])
+        self.assertEqual(self.sent(), [])
+        self.act("mode", value="ai")
+        self.wait(lambda: any(m == "sendVoice" for m, _ in Fake.calls))
+        self.assertIn(self.sent()[0], customers.SEEN_SAY)
+        self.assertTrue(self.sent()[1].startswith("Dạ em đọc nè\n(Em chưa đặt được lời nhắc: đã đủ 3 bản tin"))
+        self.assertEqual(len(self.sent()), 2)
+        body = next(b for m, b in Fake.calls if m == "sendVoice")
+        self.assertIn(b"tin-thoai.aac", body)
+        self.assertNotIn("[NÓI]".encode(), body)
+        with app.db() as con:
+            con.execute("DELETE FROM reminders WHERE id>(SELECT MIN(id) FROM reminders)")
+            con.execute("UPDATE reminders SET due=?", (app.now(),))
+        customers.tick()
+        customers.tick()
+        self.wait(lambda: len(self.sent()) == 3)
+        self.assertEqual(self.sent()[2], "Vàng 90 triệu")
+        self.assertIn("giá vàng", self.asked[-1][1][-1]["content"])
+        self.assertEqual(len(app.rows("SELECT * FROM reminders")), 1)
+
+    def test_scan_from_customer(self):
+        pages = [Image.new("RGB", (600, 800), c) for c in ("white", "red")]
+        raw = io.BytesIO()
+        pages[0].save(raw, "PDF", save_all=True, append_images=pages[1:])
+        self.addCleanup(setattr, channels.Bot, "download", channels.Bot.download)
+        channels.Bot.download = lambda *_: raw.getvalue()
+        self.brain("Dạ")
+        self.open_bot()
+        self.zalo("file", file_url="https://a.vn/x", file_name="quet.pdf")
+        self.wait(self.sent)
+        self.assertEqual([n for n, _ in self.asked[0][1][-1]["images"]], ["quet.pdf trang 1", "quet.pdf trang 2"])
+        self.assertIn("ảnh chụp", self.asked[0][1][-1]["content"])
+
     def test_feelings(self):
         """Telegram thả biểu tượng vào đúng tin khách; Zalo gửi sticker, không hai lần liền; tên lạ thì bỏ."""
         self.brain("Dạ vui quá\n[THẢ: Tim]", "Dạ [THẢ: nổ tung]")
@@ -1265,7 +1308,7 @@ class Customers(unittest.TestCase):
         """Word, Excel đọc lại được đúng chữ; công thức gọi ra ngoài chỉ là chữ thường."""
         import maker
         import openpyxl
-        name, raw = maker.make("a/b.pdf", "# Hợp đồng <1>\n**Bên A** & bên B\x00\n- mục\n1. một\n| x | y |\n|---|---|\n| 1 | hai |")
+        name, raw = maker.make("a/b.lạ", "# Hợp đồng <1>\n**Bên A** & bên B\x00\n- mục\n1. một\n| x | y |\n|---|---|\n| 1 | hai |")
         self.assertEqual(name, "a_b.docx")
         path = app.DATA / name
         path.write_bytes(raw)
@@ -1281,6 +1324,14 @@ class Customers(unittest.TestCase):
         self.assertEqual(book.sheetnames, ["Chi phí", "Hai"])
         with self.assertRaises(ValueError):
             maker.make("c.docx", " \n")
+        name, raw = maker.make("d.pptx", "# Bài & <1>\nPhụ đề\n# Hai\n- **ý** một\n" + "- dòng dài\n" * 20)
+        with zipfile.ZipFile(io.BytesIO(raw)) as z:
+            for n in z.namelist():
+                ElementTree.fromstring(z.read(n))
+            self.assertEqual(len([n for n in z.namelist() if n.startswith("ppt/slides/slide")]), 3)
+        path = app.DATA / "e.pdf"
+        path.write_bytes(maker.make("e.pdf", "# Hợp đồng <script>1</script>\n| a | b |\n| 1 | hai |")[1])
+        self.assertIn("Hợp đồng <script>1</script>", files.read_text(path))
 
     def test_open_topics(self):
         self.bot(on=False)
