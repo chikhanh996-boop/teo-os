@@ -130,6 +130,11 @@ function rolePage(d) {
           field("Lời dặn", auto(el("textarea", { value: r.prompt, rows: 5, placeholder: "Bạn là biên kịch khó tính, luôn hỏi: nhân vật muốn gì?" }), path, "prompt")),
           el("div", { className: "grid" }, field("Bộ não riêng", set("brain", options([["", "Như Tèo"], ...d.brains.map(b => [b.id, b.name + (b.ready ? "" : " (chưa có key)")])], r.brain))),
             field("Model riêng (trống = model đã chọn ở trang Models)", auto(el("input", { value: r.model }), path, "model"))),
+          el("div", { className: "row" }, btn([icon("lightbulb", 15), " Rút kinh nghiệm ngay"], async e => {
+            const out = await busy(e.currentTarget, "Đang xem lại việc...", () => post("grow", { role_id: r.id }));
+            toast(out.count ? `Rút được ${out.count} điều, xem ở trang Tự học.` : "Chưa có góp ý nào để rút kinh nghiệm.");
+            if (out.count && state.view === "crew") show("crew");
+          }, "", "Đọc lại các cuộc chat và việc gần đây của cộng sự này, tốn một lượt AI")),
           field("Bài học tự rút ra, sửa hoặc xoá được", auto(el("textarea", { value: r.memory, rows: 3, placeholder: "Cộng sự tự ghi khi bạn góp ý lúc chat hoặc làm việc." }), path, "memory")),
           el("p", { className: "dim" }, "Kỹ năng được dùng (không chọn gì là dùng được tất cả)"), picks(d.skills, r.skill_ids, path, "skill_ids", "Chưa có kỹ năng nào."))];
     } });
@@ -263,6 +268,7 @@ function skillPage(d) {
     detail.replaceChildren(el("div", { className: "row" }, title, close),
       field("Tên", set("name", el("input", { value: s.name }))), field("Mô tả: làm được gì, dùng khi nào", set("description", el("input", { value: s.description, maxLength: 1024 }))),
       field("Hướng dẫn chi tiết", set("body", el("textarea", { value: s.body, rows: 12 }))),
+      el("div", { className: "row" }, check("Khoá: Tèo không được tự sửa hay tự tắt kỹ năng này", s.locked, async on => { await put(path, { locked: on }); s.locked = on; })),
       el("div", { className: "wk-cap" }, "Hoạt động"), el("p", { className: "dim" }, s.used > 0 ? `Đã dùng ${s.used} lần, lần cuối ${time(s.used_at)}.` : "Chưa dùng lần nào.", " Gọi trong chat bằng ", call),
       el("div", { className: "row" }, btn([icon("download", 15), "Tải về"], () => saveText(slug(s.name) + ".md", `---\nname: ${s.name}\ndescription: ${s.description}\n---\n\n${s.body}`)), del(path, `kỹ năng "${s.name}"`, "crew")));
   }

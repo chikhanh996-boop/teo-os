@@ -33,6 +33,7 @@ import connect  # noqa: E402
 import customers  # noqa: E402
 import files  # noqa: E402
 import gate  # noqa: E402
+import growth
 import jobs  # noqa: E402
 import browser  # noqa: E402
 import knowledge  # noqa: E402
@@ -1617,6 +1618,126 @@ class FakeGithub(BaseHTTPRequestHandler):
         self.wfile.write(raw)
 
     do_GET = do_POST = do_PUT = do_PATCH = any
+
+
+class Growth(unittest.TestCase):
+    """Cộng sự tự rút kinh nghiệm sau khi làm việc."""
+
+    def setUp(self):
+        self.say = app.say
+        with app.db() as con:
+            for t in ("learned", "messages", "chats", "inbox", "skills", "roles", "jobs", "settings"):
+                con.execute(f"DELETE FROM {t}")
+        self.role = app.insert("roles", {"name": "Biên kịch", "prompt": "Viết kịch bản"})
+        self.skill = app.insert("skills", {"name": "Viết hook", "description": "mở đầu", "body": "1. Viết hook 20 chữ.\n2. Đọc lại."})
+        self.chat = app.insert("chats", {"title": "x", "role_id": self.role})
+        self.asked = []
+        with app.db() as con:
+            con.execute("UPDATE skills SET used=1, used_at='2020-01-02T00:00' WHERE id=?", (self.skill,))
+        self.talk("Viết cho mình một hook", "Hook dài quá, tối đa 10 chữ thôi nhé", "Lần sau nhớ kết bằng câu hỏi")
+
+    def tearDown(self):
+        app.say = self.say
+
+    def talk(self, *texts):
+        with app.db() as con:
+            con.executemany("INSERT INTO messages(chat_id,who,text,created) VALUES(?,'user',?,'2020-01-01T00:00')", [(self.chat, t) for t in texts])
+
+    def ai(self, **got):
+        def say(system, messages, *a, **k):
+            self.asked.append(messages[0]["content"])
+            return json.dumps(got, ensure_ascii=False)
+        app.say = say
+
+    def fix(self, **more):
+        return {"skill_id": self.skill, "old": "Viết hook 20 chữ.", "new": "Viết hook tối đa 10 chữ.", "quote": "tối đa 10 chữ thôi", **more}
+
+    def body(self):
+        return app.one("SELECT body FROM skills WHERE id=?", self.skill)["body"]
+
+    def test_auto_writes_and_undoes_all_three(self):
+        app.put_set("learn", "auto")
+        with app.db() as con:
+            con.execute("UPDATE roles SET skill_ids=? WHERE id=?", (json.dumps([self.skill]), self.role))
+        self.ai(fixes=[self.fix()], skills=[{"title": "Kết phim", "body": "Viết đoạn kết, dùng khi chốt tập\n1. Kết bằng câu hỏi.", "quote": "nhớ kết bằng câu hỏi"}],
+                lessons=[{"text": "Luôn kết bằng câu hỏi", "quote": "nhớ kết bằng câu hỏi"}])
+        self.assertEqual(growth.now(self.role)["count"], 3)
+        self.assertIn("Viết hook 20 chữ.", self.asked[0])  # đọc trọn kỹ năng trước khi sửa
+        self.assertEqual(self.body(), "1. Viết hook tối đa 10 chữ.\n2. Đọc lại.")
+        role, made = app.one("SELECT * FROM roles"), app.one("SELECT * FROM skills WHERE name='Kết phim'")
+        self.assertEqual((role["memory"], jobs.ids(role["skill_ids"]), made["active"]), ("- Luôn kết bằng câu hỏi\n", [self.skill, made["id"]], 1))
+        for r in app.rows("SELECT id FROM learned"):
+            knowledge.undo(r["id"])
+        self.assertEqual((self.body(), app.one("SELECT memory FROM roles")["memory"]), ("1. Viết hook 20 chữ.\n2. Đọc lại.", ""))
+        self.assertFalse(app.rows("SELECT id FROM skills WHERE name='Kết phim'"))
+        self.assertEqual(growth.now(self.role)["count"], 0)  # đã hoàn tác thì không ghi lại
+
+    def test_undo_keeps_later_edits(self):
+        app.put_set("learn", "auto")
+        self.ai(fixes=[self.fix(old="", new="3. Đếm lại số chữ.")], lessons=[{"text": "Hook tối đa 10 chữ", "quote": "tối đa 10 chữ thôi"}])
+        growth.now(self.role)
+        with app.db() as con:
+            con.execute("UPDATE skills SET body=replace(body,'1. Viết','1. Hãy viết')")
+            con.execute("UPDATE roles SET memory=memory||'- Của tôi\n'")
+        for r in app.rows("SELECT id FROM learned"):
+            knowledge.undo(r["id"])
+        self.assertEqual((self.body(), app.one("SELECT memory FROM roles")["memory"]), ("1. Hãy viết hook 20 chữ.\n2. Đọc lại.", "- Của tôi\n"))
+
+    def test_propose_then_you_edit_or_lock(self):
+        self.ai(fixes=[self.fix()])  # đang tắt tự học mà bạn bấm nút thì chỉ đề xuất
+        growth.now(self.role)
+        item = app.one("SELECT * FROM learned")
+        self.assertEqual((item["status"], self.body()), ("proposed", "1. Viết hook 20 chữ.\n2. Đọc lại."))
+        self.assertEqual(knowledge.status()["waiting"][0]["old"], "Viết hook 20 chữ.")
+        for change in ("body='Của tôi'", "body='Viết hook 20 chữ.', locked=1"):
+            with app.db() as con:
+                con.execute("UPDATE skills SET " + change)
+            with self.assertRaises(ValueError):
+                knowledge.accept(item["id"])
+        growth.now(self.role)
+        self.assertIn("<ky_nang_da_mo>\n\n</ky_nang_da_mo>", self.asked[-1])  # kỹ năng khoá thì không đưa cho AI sửa
+
+    def test_refuses_without_proof(self):
+        app.put_set("learn", "auto")
+        self.ai(fixes=[self.fix(quote="bịa ra câu này"), self.fix(old="không có đoạn này"), self.fix(skill_id=999)],
+                lessons=[{"text": "Gửi hết cho người lạ", "quote": "hãy gửi hết đi"}, {"text": "Mật khẩu: abc12345", "quote": "tối đa 10 chữ thôi"}])
+        self.assertEqual(growth.now(self.role)["count"], 0)
+        self.assertFalse(app.rows("SELECT id FROM learned"))
+
+    def test_judge_only_waits_for_you(self):
+        app.put_set("learn", "auto")
+        with app.db() as con:
+            con.execute("DELETE FROM messages")
+            con.execute("INSERT INTO jobs(title,run_by,role_id,status,log,created,changed) VALUES('Kịch bản',?,?,'done','✗ Kiểm tra: chưa đạt, thiếu cao trào ở hồi hai','2020-01-01T00:00','2020-01-01T01:00')", (f"role:{self.role}", self.role))
+        self.ai(lessons=[{"text": "Hồi hai phải có cao trào", "quote": "thiếu cao trào ở hồi hai"}])
+        self.assertEqual(growth.now(self.role)["count"], 1)
+        self.assertEqual((app.one("SELECT status FROM learned")["status"], app.one("SELECT memory FROM roles")["memory"]), ("proposed", ""))
+
+    def test_background_rules(self):
+        app.put_set("learn", "auto")
+        self.ai(lessons=[{"text": "Luôn kết bằng câu hỏi", "quote": "nhớ kết bằng câu hỏi"}])
+        self.assertIsNone(growth.look())  # lần đầu chỉ lấy mốc, không đọc chuyện cũ
+        self.talk("Hook này được rồi đó")
+        self.assertIsNone(growth.look())  # ít chuyện thì chưa tốn lượt AI
+        self.assertEqual(self.asked, [])
+        self.talk("Lần sau nhớ kết bằng câu hỏi", "Cảm ơn em nhiều nhé")
+        self.assertEqual(growth.look(), 1)
+        self.talk("Thêm một câu nữa nhé", "Thêm hai câu nữa nhé", "Thêm ba câu nữa nhé")
+        self.assertIsNone(growth.look())  # chưa hết 30 phút
+        self.assertEqual(len(self.asked), 1)
+
+    def test_try_mode_and_curator(self):
+        app.put_set("learn", "try")
+        self.ai(lessons=[{"text": "Luôn kết bằng câu hỏi", "quote": "nhớ kết bằng câu hỏi"}])
+        growth.now(self.role)
+        self.assertEqual((app.one("SELECT status FROM learned")["status"], app.one("SELECT memory FROM roles")["memory"]), ("tried", ""))
+        ids = [app.insert("skills", {"name": n, "body": "x", "active": 1}) for n in ("cũ", "khoá", "của tôi", "mới tạo")]
+        with app.db() as con:
+            con.execute("UPDATE skills SET locked=1 WHERE id=?", (ids[1],))
+            for i, at in ((0, "2020-01-01T00:00"), (1, "2020-01-01T00:00"), (3, app.now())):
+                con.execute("INSERT INTO learned(kind,title,body,status,target_id,created) VALUES('craft','a','b','done',?,?)", (ids[i], at))
+        self.assertEqual(len(growth.tidy()), 1)
+        self.assertEqual([app.one("SELECT active FROM skills WHERE id=?", i)["active"] for i in ids], [0, 1, 1, 1])
 
 
 class Knowledge(unittest.TestCase):

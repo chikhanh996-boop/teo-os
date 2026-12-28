@@ -35,6 +35,7 @@ import customers
 import extra
 import files
 import gate
+import growth
 import jobs
 import knowledge
 import media
@@ -45,7 +46,7 @@ import updater
 import zalo_me
 from files import fold
 
-zalo_me.app = soul.app = updater.app = store.app = markets.app = channels_more.app = extra.app = power.app = power.browser.app = jobs.app = gate.app = media.app = channels.app = connect.app = customers.app = knowledge.app = sys.modules[__name__]
+growth.app = zalo_me.app = soul.app = updater.app = store.app = markets.app = channels_more.app = extra.app = power.app = power.browser.app = jobs.app = gate.app = media.app = channels.app = connect.app = customers.app = knowledge.app = sys.modules[__name__]
 
 ROOT = Path(__file__).resolve().parent
 DATA = Path(os.environ.get("TEO_DATA") or ROOT / "data")
@@ -79,7 +80,7 @@ NEW_COLUMNS = {
     "notes": knowledge.NOTE_COLUMNS,
     "shots": {"image": "TEXT DEFAULT ''"},
     "roles": {"brain": "TEXT DEFAULT ''", "model": "TEXT DEFAULT ''", "memory": "TEXT DEFAULT ''", "skill_ids": "TEXT DEFAULT '[]'", "avatar": "TEXT DEFAULT ''"},
-    "skills": {"used": "INTEGER DEFAULT 0", "used_at": "TEXT DEFAULT ''", "folder": "TEXT DEFAULT ''"},
+    "skills": {"used": "INTEGER DEFAULT 0", "used_at": "TEXT DEFAULT ''", "folder": "TEXT DEFAULT ''", "locked": "INTEGER DEFAULT 0"},
     "tasks": {"run_by": "TEXT DEFAULT ''", "chat_id": "INTEGER REFERENCES chats ON DELETE SET NULL"},
     "chats": {"person_id": "INTEGER REFERENCES people ON DELETE SET NULL", **extra.CHAT_COLUMNS},
     "memories": {"vault_id": "INTEGER"},
@@ -1186,6 +1187,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(knowledge.status())
         if call == ("GET", "graph"):
             return self.reply(knowledge.graph())
+        if call == ("POST", "grow"):
+            return self.reply(growth.now(int(body["role_id"])))
         if self.command == "POST" and name in {"vault", "ingest", "learn", "learned", "github", "sync"}:
             return self.reply(knowledge.handle(name, body))
         if call == ("GET", "store"):

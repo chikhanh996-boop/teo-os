@@ -35,7 +35,7 @@ CREATE TABLE IF NOT EXISTS jobs(id INTEGER PRIMARY KEY, title TEXT NOT NULL, det
   log TEXT DEFAULT '', role_id INTEGER, created TEXT DEFAULT '', changed TEXT DEFAULT '');
 """
 TABLES = {
-    "skills": ["name", "description", "body", "active"],
+    "skills": ["name", "description", "body", "active", "locked"],
     "flows": ["name", "description", "steps"],
     "teams": ["name", "goal", "lead_id", "member_ids"],
     "loops": ["name", "prompt", "run_by", "minutes", "active", "can_write", "criteria", "quiet", "max_day", "notify"],

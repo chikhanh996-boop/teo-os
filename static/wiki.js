@@ -235,7 +235,7 @@ async function noteGraph(add) {
 // ---------- Tự học ----------
 // Một chip chọn: chấm đặc là đang chọn. Bấm là lưu ngay, nên trang không cần nút lưu riêng.
 const pickChip = (text, on, run, title = "") => Object.assign(btn((on ? "● " : "○ ") + text, run, "br-pick" + (on ? " on" : ""), title), { ariaPressed: String(!!on) });
-const LEARN_ICON = { memory: "brain", wiki: "book-open", skill: "sparkles", role: "bot", flow: "workflow", job: "list-todo" };
+const LEARN_ICON = { memory: "brain", wiki: "book-open", skill: "sparkles", role: "bot", flow: "workflow", job: "list-todo", lesson: "lightbulb", craft: "sparkles", fix: "pencil" };
 const LEARN_MODE = { try: "Tèo chỉ cho xem sẽ ghi gì, không ghi thật.", propose: "Tèo đề xuất, bạn duyệt rồi mới ghi.", auto: "Tèo ghi luôn, bạn hoàn tác được. Việc và điều trái với trí nhớ cũ vẫn phải chờ bạn duyệt." };
 async function noteLearn(k) {
   const save = body => async () => { await post("learn", body); toast("Đã lưu"); show("notes"); };
@@ -243,9 +243,9 @@ async function noteLearn(k) {
   // Chạy xong hoặc hỏng đều vẽ lại, để nút Dừng và dòng báo lỗi đúng với thực tế.
   const run = (text, body, told) => async e => { const b = e.currentTarget; try { toast(told(await busy(b, text, () => post("learn", body)))); } finally { if (state.noteTab === "learn") show("notes"); } };
   const act = (id, action) => async () => { await post("learned", { id, action }); show("notes"); };
-  const kindName = Object.fromEntries(k.kinds);
+  const kindName = { ...Object.fromEntries(k.kinds), ...k.grown };
   const entry = (i, ...buttons) => el("div", { className: "th-entry" }, el("b", {}, icon(LEARN_ICON[i.kind], 15), " " + kindName[i.kind] + (i.title ? ": " + i.title : "")), el("div", { className: "th-text" }, i.body),
-    i.old && el("p", { className: "late" }, "Sẽ thay điều cũ: " + i.old), el("div", { className: "row" }, el("span", { className: "dim grow" }, `Từ ${i.source} · ${time(i.created)}`), buttons));
+    i.old && el("p", { className: "late" }, "Sẽ thay điều cũ: " + i.old), i.was && el("p", { className: "dim" }, "Đã thay đoạn cũ: " + i.was), el("div", { className: "row" }, el("span", { className: "dim grow" }, `Từ ${i.source} · ${time(i.created)}`), buttons));
   const group = (label, chips, hint) => el("div", { className: "th-field" }, el("span", {}, label), el("div", { className: "th-chips" }, chips), hint && el("small", {}, hint));
   const kinds = k.kinds.filter(x => x[2]).map(x => x[0]), part = (title, list, draw) => [el("h3", {}, title), ...(list.length ? list.map(draw) : [el("p", { className: "dim" }, "Không có gì.")])];
   const s = k.stats, num = n => n.toLocaleString("vi-VN");
@@ -253,8 +253,8 @@ async function noteLearn(k) {
     group("Bật tự học", [pickChip("Đang bật", !!k.learn, set(k.learn || "propose")), pickChip("Đang tắt", !k.learn, set(""))], "Tèo tự rút điều đáng nhớ từ các cuộc chat của bạn."),
     group("Chế độ ghi", [["try", "Chạy thử"], ["propose", "Đề xuất"], ["auto", "Tự ghi"]].map(([id, name]) => pickChip(name, k.learn === id, set(id), LEARN_MODE[id])), LEARN_MODE[k.learn] || "Đang tắt. Chọn một chế độ là bật luôn."),
     group("Học cái gì", k.kinds.map(([id, name, on]) => pickChip(name, on, save({ kinds: on ? kinds.filter(x => x !== id) : [...kinds, id] }))),
-      "Kỹ năng mới được thêm ở trạng thái tắt. Vai và chuỗi bước mới chỉ nằm sẵn, không tự chạy. Việc luôn chờ bạn duyệt."),
-    group("Curator (bảo trì định kỳ)", [pickChip("Bật", !!k.curator, save({ curator: true })), pickChip("Tắt", !k.curator, save({ curator: false }))], "Mỗi ngày một lần, rà điều trùng, mâu thuẫn, liên kết gãy rồi góp ý. Không tự sửa, không xoá."),
+      "Kỹ năng mới được thêm ở trạng thái tắt. Vai và chuỗi bước mới chỉ nằm sẵn, không tự chạy. Việc luôn chờ bạn duyệt. Kinh nghiệm cộng sự: sau khi chat hoặc làm việc, cộng sự tự ghi bài học, sửa kỹ năng vừa dùng hoặc tạo kỹ năng mới từ chỗ bạn góp ý."),
+    group("Curator (bảo trì định kỳ)", [pickChip("Bật", !!k.curator, save({ curator: true })), pickChip("Tắt", !k.curator, save({ curator: false }))], "Mỗi ngày một lần, rà điều trùng, mâu thuẫn, liên kết gãy rồi góp ý, và tắt kỹ năng Tèo tự tạo mà 30 ngày không dùng. Không xoá gì."),
     el("p", { className: "dim" }, "Chỉ học từ lời bạn nói, nhiều nhất 30 phút một lần khi bạn ngừng chat, mỗi lần tốn một lượt AI. Chat với khách không được học. Chọn gì là lưu ngay."),
     el("div", { className: "row" },
       btn([icon("play"), " Học ngay"], run("Đang đọc hội thoại...", {}, r => r.count ? `Tìm được ${r.count} điều.` : "Không có gì mới đáng nhớ."), "go"),

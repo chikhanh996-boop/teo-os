@@ -143,6 +143,20 @@ def accept(id_):
                 raise ValueError(f"Đã có mục tên {item['title']} rồi")
             target = con.execute(f"INSERT INTO {table}({','.join(values)}) VALUES({','.join('?' * len(values))})", list(values.values())).lastrowid
             before = values[main[1]]
+            if item["kind"] == "craft" and (role := con.execute("SELECT skill_ids FROM roles WHERE id=?", (item["replaces"],)).fetchone()) and (chosen := app.jobs.ids(role[0])):
+                con.execute("UPDATE roles SET skill_ids=? WHERE id=?", (json.dumps([*chosen, target]), item["replaces"]))
+        elif item["kind"] == "lesson":
+            before, fresh, target = f"- {body}\n", 0, item["replaces"]
+            if not con.execute("UPDATE roles SET memory=memory||? WHERE id=?", (before, target)).rowcount:
+                raise ValueError("Cộng sự này không còn nữa")
+        elif item["kind"] == "fix":
+            before, fresh, target = item["before"], 0, item["replaces"]
+            skill = con.execute("SELECT body,locked FROM skills WHERE id=?", (target,)).fetchone()
+            if not skill or skill["locked"]:
+                raise ValueError("Kỹ năng này đã khoá hoặc không còn nữa")
+            if before and skill["body"].count(before) != 1:
+                raise ValueError("Bạn đã sửa kỹ năng này, chỗ cần thay không còn như cũ")
+            con.execute("UPDATE skills SET body=? WHERE id=?", (skill["body"].replace(before, body, 1) if before else f"{skill['body']}\n\n{body}", target))
         else:
             if not con.execute("SELECT 1 FROM vaults WHERE id=? AND trashed=''", (item["vault_id"],)).fetchone():
                 raise ValueError("Kho của mục này đang ở trong thùng rác")
@@ -168,7 +182,16 @@ def undo(id_):
             raise ValueError("Mục này không hoàn tác được")
         if item["kind"] == "job":
             raise ValueError("Việc này đã vào bảng Việc, dừng hoặc xoá nó ở đó")
-        table, column = ("memories", "text") if item["kind"] == "memory" else (MADE[item["kind"]][1], MADE[item["kind"]][2][1]) if item["kind"] in MADE else ("notes", "body")
+        if item["kind"] == "fix":
+            skill = con.execute("SELECT body FROM skills WHERE id=?", (item["target_id"],)).fetchone()
+            now = item["body"] if item["before"] else "\n\n" + item["body"]
+            if skill and skill["body"].count(now) != 1:
+                raise ValueError("Bạn đã sửa phần này sau khi Tèo ghi, hãy tự sửa lại để khỏi mất chữ của bạn")
+            if skill:
+                con.execute("UPDATE skills SET body=? WHERE id=?", (skill["body"].replace(now, item["before"], 1), item["target_id"]))
+            con.execute("UPDATE learned SET status='undone' WHERE id=?", (id_,))
+            return
+        table, column = ("roles", "memory") if item["kind"] == "lesson" else ("memories", "text") if item["kind"] == "memory" else (MADE[item["kind"]][1], MADE[item["kind"]][2][1]) if item["kind"] in MADE else ("notes", "body")
         row = con.execute(f"SELECT {column} FROM {table} WHERE id=?", (item["target_id"],)).fetchone()
         text = row[0] if row else None
         added = item["body"] if item["kind"] == "memory" else item["before"]
@@ -269,6 +292,8 @@ def flow_steps(body):
 MADE = {
     "skill": ("skills", "skills", ("name", "body"), lambda t, b: {"name": t, "description": split(b)[0], "body": split(b)[1], "active": 0},
               "cách làm một loại việc mà người dùng đã chỉ rõ và sẽ còn dùng lại. body: dòng đầu là lúc nào thì dùng, các dòng sau là cách làm từng bước"),
+    # Kỹ năng cộng sự tự rút: bật luôn vì đã có lời của bạn làm chứng hoặc bạn vừa duyệt.
+    "craft": ("crafts", "skills", ("name", "body"), lambda t, b: {"name": t, "description": split(b)[0], "body": split(b)[1], "active": 1}, ""),
     "role": ("roles", "roles", ("name", "prompt"), lambda t, b: {"name": t, "prompt": b},
              "một vai trợ lý chuyên trách mà người dùng nói là cần dùng thường xuyên. body: lời dặn cho vai đó"),
     "flow": ("flows", "flows", ("name", "steps"), lambda t, b: {"name": t, "description": split(b)[0], "steps": flow_steps(b)},
@@ -276,12 +301,14 @@ MADE = {
     "job": ("jobs", "jobs", ("title", "detail"), lambda t, b: {"title": t, "detail": b, "status": "queued", "created": app.now(), "changed": app.now()},
             "việc người dùng nói rõ là muốn làm nhưng cuộc chat chưa làm xong. body: việc cần làm, đủ để người khác làm được"),
 }
-KINDS = {"memory": "Ký ức", "wiki": "Tri thức", "skill": "Kỹ năng", "role": "Vai", "flow": "Chuỗi bước", "job": "Việc"}
+KINDS = {"memory": "Ký ức", "wiki": "Tri thức", "skill": "Kỹ năng", "role": "Vai", "flow": "Chuỗi bước", "job": "Việc", "grow": "Kinh nghiệm cộng sự"}
+# Ba loại do cộng sự tự rút sau khi làm việc (growth.py)
+GROWN = {"lesson": "Bài học", "craft": "Kỹ năng mới", "fix": "Sửa kỹ năng"}
 MODES = ("", "try", "propose", "auto")
 
 
 def picked():
-    return json.loads(app.get_set("learn_kinds") or '["memory","wiki"]')
+    return json.loads(app.get_set("learn_kinds") or '["memory","wiki","grow"]')
 
 
 def learn_system():
@@ -346,7 +373,7 @@ def sift(got, said, have, mode):
     todo, waiting, wrote = [t for t in todo if t[0] in kinds][:12], 0, []
     if mode == "try":  # chỉ cho xem, lần thử sau thay lần trước
         with app.db() as con:
-            con.execute("DELETE FROM learned WHERE status='tried'")
+            con.execute("DELETE FROM learned WHERE status='tried' AND kind NOT IN ('fix','craft','lesson')")
         for kind, title, body, replaces in todo:
             id_ = record(kind, title, body, "hội thoại", current(), replaces)
             with app.db() as con:
@@ -411,7 +438,7 @@ def curate():
     app.put_set("curate_at", str(time.time()))
     have = app.rows("SELECT text FROM memories ORDER BY id DESC LIMIT 300")
     wiki = app.rows("SELECT title,substr(body,1,300) AS body FROM notes WHERE vault_id=? AND kind='wiki' ORDER BY id DESC LIMIT 80", current())
-    found = lint()
+    found = app.growth.tidy() + lint()
     data = json.dumps([[m["text"][:300] for m in have], wiki, found], ensure_ascii=False)
     mark = hashlib.sha256(data.encode()).hexdigest()
     if mark == app.get_set("curate_mark"):  # không có gì đổi từ lần trước thì khỏi tốn lượt AI
@@ -648,7 +675,7 @@ def quietly(work):
 
 def tick():
     if app.get_set("learn") and not learning.locked():
-        quietly(learn_now)
+        quietly(lambda: learn_now(work=lambda: (learn(), "grow" in picked() and app.growth.look())))
     if app.get_set("curator") and not learning.locked() and time.time() - float(app.get_set("curate_at") or 0) > CURATE_EVERY:
         quietly(lambda: learn_now(work=curate))
     if app.get_set("gh_auto") and app.get_set("gh_token") and time.time() - float(app.get_set("gh_at") or 0) > SYNC_EVERY and not syncing.locked():
@@ -665,15 +692,15 @@ def start():
 def status():
     return {"vaults": app.rows("SELECT v.*, COUNT(n.id) AS notes FROM vaults v LEFT JOIN notes n ON n.vault_id=v.id GROUP BY v.id ORDER BY v.id"),
             "vault": current(), "doing": doing(), "learn": app.get_set("learn"), "learn_error": app.get_set("learn_error"),
-            "kinds": [[k, name, k in picked()] for k, name in KINDS.items()], "busy": learning.locked(), "curator": app.get_set("curator"),
+            "kinds": [[k, name, k in picked()] for k, name in KINDS.items()], "grown": GROWN, "busy": learning.locked(), "curator": app.get_set("curator"),
             "curate_note": app.get_set("curate_note"), "curate_at": float(app.get_set("curate_at") or 0),
             "can_undo": bool(json.loads(app.get_set("learn_last") or "[]")),
             "stats": {"memory": app.one("SELECT COUNT(*) AS n FROM memories")["n"], "wiki": app.one("SELECT COUNT(*) AS n FROM notes WHERE kind='wiki'")["n"],
                       "done": app.one("SELECT COUNT(*) AS n FROM learned WHERE status='done' AND source='hội thoại'")["n"],
                       **app.one("SELECT COUNT(*) AS runs, COALESCE(SUM(tin)+SUM(tout),0) AS tokens FROM usage WHERE source='Tự học' AND day=?", datetime.now().strftime("%Y-%m-%d"))},
             "tried": app.rows("SELECT id,kind,title,body,source,created FROM learned WHERE status='tried' ORDER BY id"),
-            "waiting": app.rows("SELECT l.*, m.text AS old FROM learned l LEFT JOIN memories m ON m.id=l.replaces WHERE status='proposed' ORDER BY l.id"),
-            "log": app.rows("SELECT id,kind,title,substr(body,1,300) AS body,source,created FROM learned WHERE status='done' ORDER BY id DESC LIMIT 40"),
+            "waiting": app.rows("SELECT l.*, CASE l.kind WHEN 'fix' THEN l.before WHEN 'memory' THEN m.text END AS old FROM learned l LEFT JOIN memories m ON m.id=l.replaces WHERE status='proposed' ORDER BY l.id"),
+            "log": app.rows("SELECT id,kind,title,substr(body,1,300) AS body,CASE kind WHEN 'fix' THEN before END AS was,source,created FROM learned WHERE status='done' ORDER BY id DESC LIMIT 40"),
             "github": {"repo": app.get_set("gh_repo"), "on": bool(app.get_set("gh_token")), "auto": app.get_set("gh_auto"), "note": app.get_set("gh_note"), "error": app.get_set("gh_error")}}
 
 
