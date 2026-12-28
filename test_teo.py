@@ -3058,6 +3058,25 @@ class Update(unittest.TestCase):
             finally:
                 app.ROOT = old
 
+    def test_update_from_web(self):
+        old, get, web = app.ROOT, updater.get, {}
+        updater.get = lambda url, limit: web[url]
+        with tempfile.TemporaryDirectory() as d:
+            app.ROOT = Path(d)
+            try:
+                (app.ROOT / "VERSION").write_text("22\nx", encoding="utf-8")
+                web[updater.ZIP] = self.pack(**{"m/app.py": 'APP = "teo-os"', "m/static/index.html": "moi", "m/VERSION": "23\nmới"})
+                for text, ready in (("21\ncũ", False), ("22\nx", False), ("23\nCó gì mới", True)):
+                    web[updater.RAW] = text.encode()
+                    self.assertEqual(updater.check()["ready"], ready)
+                    self.assertEqual(updater.from_web()["changed"], 3 if ready else 0)
+                self.assertEqual(updater.check()["mine"], 23)
+                web[updater.RAW] = b"<html>404"
+                with self.assertRaises(ValueError):
+                    updater.check()
+            finally:
+                app.ROOT, updater.get = old, get
+
     @unittest.skipUnless(shutil.which("node"), "cần node")
     def test_note_queries(self):
         r = subprocess.run(["node", "test_query.js"], cwd=app.ROOT, capture_output=True, text=True, encoding="utf-8", timeout=60)

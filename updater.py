@@ -1,17 +1,51 @@
-"""Cập nhật Tèo từ file ZIP tải ở GitHub. Chỉ thay mã, không bao giờ đụng thư mục data."""
+"""Cập nhật Tèo từ GitHub hoặc từ file ZIP. Chỉ thay mã, không bao giờ đụng thư mục data."""
 import ast
 import io
 import shutil
 import subprocess
 import sys
 import threading
+import urllib.request
 import zipfile
 from datetime import datetime
 from pathlib import PurePosixPath
 
 app = None  # app.py gán vào lúc chạy
-LOCAL_ONLY = {"update-zip", "restart"}
+LOCAL_ONLY = {"update-zip", "update-check", "update-web", "restart"}
 MAX = 60_000_000
+RAW = "https://raw.githubusercontent.com/chikhanh996-boop/teo-os/main/VERSION"
+ZIP = "https://github.com/chikhanh996-boop/teo-os/archive/refs/heads/main.zip"
+
+
+def get(url, limit):
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "teo-os"}), timeout=60) as r:
+            raw = r.read(limit + 1)
+    except OSError:
+        raise ValueError("Không tải được từ GitHub. Kiểm tra mạng rồi thử lại") from None
+    if len(raw) > limit:
+        raise ValueError("Gói này quá lớn, không phải bản Tèo OS")
+    return raw
+
+
+def version(text):
+    """File VERSION: dòng đầu là số bản, phần sau là có gì mới."""
+    first, _, news = text.partition("\n")
+    if not first.strip().isdecimal():
+        raise ValueError("Không đọc được số bản trên GitHub")
+    return int(first), news.strip()[:2000]
+
+
+def check():
+    mine = version((app.ROOT / "VERSION").read_text(encoding="utf-8"))[0]
+    new, news = version(get(RAW, 10_000).decode("utf-8", "replace"))
+    return {"mine": mine, "new": new, "news": news, "ready": new > mine}
+
+
+def from_web():
+    if not check()["ready"]:  # máy đang có bản mới hơn thì đừng chép bản cũ đè lên
+        return {"changed": 0, "libs": False}
+    return install(get(ZIP, MAX))
 
 
 def unpack(raw):

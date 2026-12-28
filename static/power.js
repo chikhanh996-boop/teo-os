@@ -268,15 +268,26 @@ function updateCard() {
     if (!confirm("Chỉ cài file ZIP bạn tự tải từ repo Tèo OS, vì mã trong đó chạy với quyền của bạn trên máy này. Tiếp tục?")) return;
     const res = await fetch("/api/update-zip", { method: "POST", headers: { "X-Teo": "1" }, body: file.files[0] }), r = await res.json();
     if (!res.ok) return toast(r.error);
-    if (!r.changed) return toast("Bạn đang dùng đúng bản này rồi.");
-    if (r.libs) return toast("Đã chép bản mới. Bản này cần thêm thư viện: đóng Tèo rồi chạy lại CAI-DAT.cmd.");
-    toast(`Đã thay ${r.changed} file, đang khởi động lại...`);
-    await restartTeo();
+    await updated(r);
+  }));
+  const news = el("div", { role: "status" });
+  const look = btn([icon("refresh-cw"), " Kiểm tra bản mới"], () => busy(look, "Đang hỏi GitHub...", async () => {
+    const r = await post("update-check");
+    if (!r.ready) return news.replaceChildren(el("p", { className: "dim" }, `Bạn đang dùng bản mới nhất (bản ${r.mine}).`));
+    const get = btn([icon("download"), ` Cập nhật lên bản ${r.new}`], () => confirm("Tải bản mới từ GitHub rồi khởi động lại Tèo? Câu đang trả lời sẽ dừng.") && busy(get, "Đang tải và cập nhật...", async () => updated(await post("update-web"))), "go");
+    news.replaceChildren(el("p", {}, el("b", {}, `Có bản ${r.new}`), ` (bạn đang dùng bản ${r.mine})`), el("p", {}, r.news), get);
   }), "go");
   const again = btn([icon("refresh-cw"), " Khởi động lại Tèo"], () => confirm("Khởi động lại Tèo? Câu đang trả lời và việc nền đang chạy sẽ dừng.") && busy(again, "Đang khởi động lại...", restartTeo));
-  return pageBox("slim", setCard("Cập nhật từ file ZIP", "Chat, ghi chú, phim, key và mọi thứ trong thư mục data không bị đụng tới. Bản mã cũ được cất ở data\\backup-code.",
+  return pageBox("slim", setCard("Bản mới", "Tèo chỉ hỏi GitHub khi bạn bấm. Dữ liệu trong thư mục data không bị đụng tới, bản mã cũ được cất ở data\\backup-code.", look, news),
+  setCard("Cập nhật từ file ZIP", "Chat, ghi chú, phim, key và mọi thứ trong thư mục data không bị đụng tới. Bản mã cũ được cất ở data\\backup-code.",
     el("ol", {}, el("li", {}, "Mở repo Tèo OS trên GitHub, bấm Code rồi Download ZIP."), el("li", {}, "Chọn file ZIP vừa tải ở đây rồi bấm Cập nhật.")), el("div", { className: "row" }, file, go)),
   setCard("Khởi động lại", "Dùng khi Tèo chạy lạ hoặc vừa đổi mã.", again));
+}
+async function updated(r) {
+  if (!r.changed) return toast("Bạn đang dùng đúng bản này rồi.");
+  if (r.libs) return toast("Đã chép bản mới. Bản này cần thêm thư viện: đóng Tèo rồi chạy lại CAI-DAT.cmd.");
+  toast(`Đã thay ${r.changed} file, đang khởi động lại...`);
+  await restartTeo();
 }
 async function restartTeo() {
   await post("restart");

@@ -1208,6 +1208,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(browser.view(), kind="image/jpeg")
         if call == ("GET", "bot-stats"):
             return self.reply(customers.stats(query.get("days") or 7))
+        if call == ("POST", "update-check"):
+            return self.reply(updater.check())
+        if call == ("POST", "update-web"):
+            return self.reply(updater.from_web())
         if call == ("POST", "restart"):
             return self.reply(updater.restart())
         if call == ("GET", "usage"):
