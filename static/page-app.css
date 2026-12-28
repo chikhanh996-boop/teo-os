@@ -36,7 +36,9 @@
 .mo-action>input{flex:1 1 200px;width:auto}
 .mo-model{flex:1 1 200px;display:flex;align-items:center;gap:8px;height:40px;padding:0 12px;border:1px solid var(--hairline);border-radius:9px;background:var(--field-bg);color:var(--text3)}
 .mo-model:focus-within{border-color:var(--accent-line);box-shadow:var(--accent-ring)}
-.mo-model input{margin:0;padding:0;min-height:0;height:100%;border:0;background:none;box-shadow:none}
+.model-box{display:contents}
+.mo-model input,.mo-model select{margin:0;padding:0;min-height:0;height:100%;border:0;background:none;box-shadow:none}
+.mo-model select{flex:1;min-width:0}
 .mo-form{margin-top:12px}
 .mo-doc{display:inline-flex;align-items:center;gap:6px;min-height:40px;padding:0 6px;font-size:15px;text-decoration:none}
 .mo-doc:hover{text-decoration:underline}

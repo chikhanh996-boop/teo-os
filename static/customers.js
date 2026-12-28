@@ -216,6 +216,8 @@ function botCard(b, lists) {
   const input = (key, props) => el("input", { value: b[key], ...props }), area = (key, rows, placeholder) => el("textarea", { value: b[key], rows, placeholder });
   const f = { name: input("name"), prompt: area("prompt", 4, "Cách xưng hô, giọng điệu, điều nên và không nên nói"), facts: area("facts", 7, "Giá, giờ mở cửa, địa chỉ, phí giao hàng, câu hay gặp... Có thể dán nguyên bảng giá."),
     docs: input("docs"), role_id: options(lists.roles, b.role_id ?? ""), brain: options(lists.brains, b.brain), model: input("model", { placeholder: "Để trống là model đã chọn" }), max_day: input("max_day", { type: "number", min: 1, max: 5000 }), hours: input("hours", { placeholder: "08:00-22:00, để trống là cả ngày", pattern: "[0-2][0-9]:[0-5][0-9]-[0-2][0-9]:[0-5][0-9]" }) };
+  const model = modelBox(f.model, () => f.brain.value, "Như ở trang Models");
+  f.brain.addEventListener("change", () => { f.model.value = ""; model.load().catch(() => {}); });
   const store = el("button", { type: "button", className: "go", onclick: async () => {
     await busy(store, "Đang lưu...", () => save(Object.fromEntries(Object.entries(f).map(([k, i]) => [k, i.value]))));
     toast("Đã lưu, bot dùng ngay từ câu sau");
@@ -251,7 +253,7 @@ function botCard(b, lists) {
     lkHead("Hỏi thử", "không gửi cho ai"), log, test,
     LOCAL && [lkHead("Cài đặt bot"), field("Tên bot", f.name), field("Cách trả lời", f.prompt), field("Thông tin bot được nói với khách", f.facts),
       field("Thư mục tài liệu (nằm trong thư mục làm việc của Tèo, khách hỏi gì bot cũng có thể nói ra)", f.docs),
-      el("div", { className: "grid" }, field("Đóng vai trợ lý", f.role_id), field("Bộ não", f.brain), field("Model", f.model), field("Số câu tối đa mỗi ngày", f.max_day), field("Giờ bot trực (ngoài giờ thì chuyển cho bạn)", f.hours)),
+      el("div", { className: "grid" }, field("Đóng vai trợ lý", f.role_id), field("Bộ não", f.brain), field("Model", model), field("Số câu tối đa mỗi ngày", f.max_day), field("Giờ bot trực (ngoài giờ thì chuyển cho bạn)", f.hours)),
       open, el("p", { className: "dim" }, "Tắt: bot chỉ nói theo thông tin và tài liệu ở trên. Bật: hỏi gì cũng trả lời, riêng chuyện của bạn vẫn theo thông tin ở trên."),
       el("div", { className: "lk-foot" }, store),
       lkHead("Token và xoá bot"),

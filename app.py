@@ -284,7 +284,8 @@ BRAINS = {
     "ollama": {"name": "Ollama Cloud", "url": "https://ollama.com/v1", "keys": "https://ollama.com/settings/keys"},
 }
 EFFORTS = ("", "low", "medium", "high")
-CLAUDE_MODELS = ["sonnet", "opus", "haiku", "fable"]
+# Tên ngắn luôn là bản mới nhất, tên dài giữ đúng một bản.
+CLAUDE_MODELS = ["opus", "sonnet", "haiku", "fable", "claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5", "claude-fable-5-2"]
 
 
 def claude_bin():

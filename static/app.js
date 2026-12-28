@@ -20,6 +20,31 @@ function options(list, value) {
   return s;
 }
 
+// Ô model thành danh sách bấm chọn. brain là hàm trả về id bộ não đang chọn, "" thì giữ ô gõ tay.
+function modelBox(input, brain, empty) {
+  const box = el("span", { className: "model-box" }, input);
+  box.load = async () => {
+    const id = brain(), models = id ? await get("models/" + id) : [];
+    if (brain() !== id) return 0;
+    if (!models.length) { box.replaceChildren(input); return 0; }
+    const now = input.value, names = models.map(m => [m, id === "claude" && !m.includes("-") ? m + " (bản mới nhất)" : m]);
+    if (now && !models.includes(now)) names.unshift([now, now]);
+    if (empty || !now) names.unshift(["", empty || "Chọn model"]);
+    const pick = options([...names, ["?", "Tự gõ tên khác..."]], now);
+    pick.ariaLabel = input.ariaLabel || "Model";
+    pick.onchange = () => {
+      if (pick.value === "?") { box.replaceChildren(input); return input.focus(); }
+      input.value = pick.value;
+      input.dispatchEvent(new Event("change"));
+    };
+    box.replaceChildren(pick);
+    return models.length;
+  };
+  // Claude có sẵn danh sách trong Tèo. Nhà khác phải hỏi qua mạng nên chờ bấm Tải danh sách.
+  if (brain() === "claude") box.load().catch(() => {});
+  return box;
+}
+
 function toast(text) {
   const t = document.getElementById("toast");
   t.textContent = text;
@@ -293,16 +318,13 @@ function brainCard(b, s) {
     : b.ready ? "" : b.keys ? "Bấm Lấy key để mở trang của nhà cung cấp, tạo key rồi dán vào ô dưới. Key được mã hoá và chỉ nằm trên máy tính chạy Tèo."
     : app ? `Cần cài ${app} trên máy tính chạy Tèo và đăng nhập một lần bằng tài khoản có gói trả phí. Không cần API key.` : "";
 
-  const list = el("datalist", { id: "models-" + b.id });
   const model = el("input", { value: b.model, placeholder: "Bấm Tải danh sách rồi chọn", ariaLabel: "Model của " + b.name });
-  model.setAttribute("list", list.id);
   model.onchange = () => save({ model: model.value }).then(brainLabel);
+  const box = modelBox(model, () => b.id);
   const load = ibtn("refresh-cw", "Tải danh sách", () => busy(load, "Đang tải...", async () => {
-    const models = await get("models/" + b.id);
-    list.replaceChildren(...models.map(m => el("option", { value: m })));
-    toast(`Có ${models.length} model. Xoá chữ trong ô rồi bấm vào để chọn.`);
+    toast(`Có ${await box.load()} model, bấm vào ô để chọn.`);
   }));
-  const rows = [el("div", { className: "mo-action" }, el("label", { className: "mo-model", title: "Model đang chọn" }, icon("cpu"), model), list, load)];
+  const rows = [el("div", { className: "mo-action" }, el("label", { className: "mo-model", title: "Model đang chọn" }, icon("cpu"), box), b.id !== "claude" && load)];
 
   const key = el("input", { type: "password", autocomplete: "off", ariaLabel: "API key của " + b.name,
     placeholder: b.has_key ? "Đã lưu key. Dán key mới để thay" : b.keys ? "Dán API key" : "API key, bỏ trống nếu máy chủ không cần" });
@@ -381,7 +403,7 @@ async function viewSettings() {
           el("div", { className: "mo-info" }, el("b", {}, (bg ? s.bg_model || bg.model : used.model) || "chưa chọn model"), el("small", {}, bg ? bg.name : "Như bộ não đang dùng: " + used.name))),
         el("div", { className: "grid" },
           field("Bộ não cho việc nền", saved(options([["", "Như bộ não đang dùng"], ...names], s.bg), "bg")),
-          field("Model việc nền (trống = model đã chọn ở thẻ của bộ não đó)", saved(el("input", { value: s.bg_model }), "bg_model")),
+          field("Model việc nền (trống = model đã chọn ở thẻ của bộ não đó)", modelBox(saved(el("input", { value: s.bg_model }), "bg_model"), () => s.bg, "Như ở thẻ của bộ não đó")),
           field("Khi bộ não chính lỗi hoặc hết lượt thì chuyển sang", saved(options([["", "Không chuyển"], ...names], s.fallback), "fallback")),
           field("Mức suy nghĩ (Claude và ChatGPT qua Codex)", saved(options([["", "Mặc định"], ["low", "Nhanh"], ["medium", "Vừa"], ["high", "Kỹ, chậm và tốn lượt hơn"]], s.effort), "effort")))),
       off.length > 0 && el("button", { type: "button", className: "mo-more", ariaExpanded: String(open), onclick: () => { state.moreBrains = !open; again(); } },

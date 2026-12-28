@@ -2464,6 +2464,13 @@ class Look(unittest.TestCase):
         rows = rows if isinstance(rows, list) else next(iter(rows.values()))
         self.assertEqual(len(rows), before)  # việc hỏng và việc thường thì không ghi
 
+    def test_claude_offers_every_family(self):
+        models = json.loads(self.req("GET", "/api/models/claude")[1])
+        self.assertTrue({"opus", "sonnet", "haiku", "claude-opus-5-6"} <= set(models))
+        self.assertEqual(self.req("POST", "/api/settings", {"brain": "claude", "model": "opus"})[0], 200)
+        self.assertEqual(app.model_of("claude"), "opus")
+        app.put_set("model:claude", "sonnet")
+
     def test_custom_brain_key_does_not_follow_the_address(self):
         def get():
             return next(b for b in json.loads(self.req("GET", "/api/settings")[1])["brains"] if b["id"] == "custom")

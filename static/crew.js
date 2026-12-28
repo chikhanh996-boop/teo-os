@@ -122,14 +122,17 @@ function rolePage(d) {
       const path = "roles/" + r.id, pic = crewFace(r, 48), name = el("strong", {}, r.name), sub = el("small", {}, brain(r));
       const set = (key, input) => auto(input, path, key, v => { r[key] = v; pic.textContent = crewLetter(r); name.textContent = r.name; sub.textContent = brain(r); redraw(); });
       const avatar = set("avatar", el("input", { value: r.avatar || "", placeholder: "Ví dụ 🎬" }));
+      const brainPick = set("brain", options([["", "Như Tèo"], ...d.brains.map(b => [b.id, b.name + (b.ready ? "" : " (chưa có key)")])], r.brain)), modelInput = auto(el("input", { value: r.model }), path, "model");
+      const model = modelBox(modelInput, () => brainPick.value, "Như ở trang Models");
+      brainPick.addEventListener("change", () => { modelInput.value = ""; modelInput.dispatchEvent(new Event("change")); model.load().catch(() => {}); });
       return [crewHead(pic, name, sub, btn([icon("message-circle", 15), "Chat riêng"], async () => { state.chat = (await post("chats", { title: r.name, role_id: r.id })).id; show("chat"); }), del(path, `cộng sự "${r.name}"`, "crew")),
         crewGive("role:" + r.id, "Bạn muốn cộng sự này làm điều gì?", "Giao việc"), crewJobs(d.jobs, "role:" + r.id),
         el("div", { className: "card" }, el("div", { className: "wk-cap" }, "Cài đặt cộng sự"),
           el("div", { className: "grid" }, field("Tên", set("name", el("input", { value: r.name }))), field("Ảnh đại diện (một biểu tượng)", avatar)),
           el("div", { className: "wk-faces" }, ROLE_FACES.map(f => btn(f, () => { avatar.value = f; avatar.dispatchEvent(new Event("change")); }, "", "Dùng hình " + f))),
           field("Lời dặn", auto(el("textarea", { value: r.prompt, rows: 5, placeholder: "Bạn là biên kịch khó tính, luôn hỏi: nhân vật muốn gì?" }), path, "prompt")),
-          el("div", { className: "grid" }, field("Bộ não riêng", set("brain", options([["", "Như Tèo"], ...d.brains.map(b => [b.id, b.name + (b.ready ? "" : " (chưa có key)")])], r.brain))),
-            field("Model riêng (trống = model đã chọn ở trang Models)", auto(el("input", { value: r.model }), path, "model"))),
+          el("div", { className: "grid" }, field("Bộ não riêng", brainPick),
+            field("Model riêng (trống = model đã chọn ở trang Models)", model)),
           el("div", { className: "row" }, btn([icon("lightbulb", 15), " Rút kinh nghiệm ngay"], async e => {
             const out = await busy(e.currentTarget, "Đang xem lại việc...", () => post("grow", { role_id: r.id }));
             toast(out.count ? `Rút được ${out.count} điều, xem ở trang Tự học.` : "Chưa có góp ý nào để rút kinh nghiệm.");

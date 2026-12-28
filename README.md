@@ -27,7 +27,7 @@ Trợ lý AI tiếng Việt chạy ngay trên máy tính của bạn. Miễn ph�
 
 Vào **Hệ thống > Models**. Mỗi người dùng tài khoản hoặc key của riêng mình, đừng dùng chung:
 
-- **Có API key** (Gemini, OpenAI, Claude...): bấm **Lấy key** trên thẻ, dán key vào, bấm **Lưu key**.
+- **Có API key** (Gemini, OpenAI, Claude...): mở **Kết nối thêm nhà cung cấp**, bấm **Lấy key** trên thẻ, dán key vào, bấm **Lưu key**.
 - **Có gói Claude trả phí**: cài Claude Code, đăng nhập một lần, rồi chọn thẻ Claude.
 
 ## Cập nhật
