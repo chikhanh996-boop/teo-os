@@ -102,7 +102,7 @@ function navGroup([name, pic, ids], foot) {
 function drawRail() {
   document.getElementById("nav").replaceChildren(navButton("chat"), ...MENU.flatMap(g => navGroup(g)));
   const slim = el("button", { type: "button", title: "Thu gọn hoặc mở rộng menu", ariaLabel: "Thu gọn hoặc mở rộng menu", onclick: () => localStorage.setItem("teo-slim", document.body.classList.toggle("slim") ? "1" : "") }, icon("panel-left"));
-  document.getElementById("railfoot").replaceChildren(...navGroup(FOOT, true), el("div", { className: "ver" }, el("span", {}, "Tèo OS · bản riêng"), slim));
+  document.getElementById("railfoot").replaceChildren(...navGroup(FOOT, true), el("div", { className: "ver" }, el("span", {}, "Tèo OS"), slim));
   document.body.classList.toggle("slim", !!localStorage.getItem("teo-slim"));
 }
 

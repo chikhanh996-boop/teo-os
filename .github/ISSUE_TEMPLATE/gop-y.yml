@@ -1,0 +1,17 @@
+name: Góp ý tính năng
+description: Muốn Tèo làm thêm hoặc làm khác đi
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: "**Đừng dán API key, token, mật khẩu, số điện thoại hay thông tin khách hàng. Mọi người đều đọc được Issue này.**"
+  - type: textarea
+    id: viec
+    attributes:
+      label: Bạn đang muốn làm việc gì?
+    validations:
+      required: true
+  - type: textarea
+    id: y-tuong
+    attributes:
+      label: Bạn muốn Tèo giúp thế nào?
