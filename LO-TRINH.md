@@ -27,6 +27,7 @@ Lập ngày 25/12/2026 từ README và 38 tài liệu của Javis 0.786. Tài li
 - [x] Đợt 17: Zalo Bot trả lời trong nhóm; bot nói chuyện tự do đọc được file khách gửi, làm Word, Excel gửi lại, thả cảm xúc (Telegram) và gửi sticker (Zalo)
 - [x] Đợt 18: bot khách trả lời mọi lĩnh vực xem được ảnh, nghe tin thoại, tra mạng nhiều lượt kèm nguồn, đọc link khách gửi, nhắc hẹn trong cuộc chat (một lần, hằng ngày, hằng tuần), nhớ điều hữu ích về từng người; chủ xem và sửa phần nhớ trong hồ sơ khách.
 - [x] Đợt 19: bot mở trả lời khách có bản tin tự tra theo giờ (tối đa 3 bản mỗi cuộc chat), gửi tin thoại, đọc PDF scan (6 trang đầu), làm file PDF và PowerPoint, trong nhóm thì báo đã thấy tin rồi mới trả lời.
+- [x] Đợt 20: Zalo cá nhân bằng quét mã QR (thẻ Zalo Agent ở trang Ứng dụng, bot kênh Zalo cá nhân thả tim thật vào tin, biết ai tag trong nhóm; mới thử với chương trình giả, chưa thử tài khoản thật); trang Tự học đủ 3 chế độ, 6 mục học, Curator, Dừng, hoàn tác lần gần nhất
 - [x] Nhóm 9, nâng cao: chạy lệnh, trình duyệt riêng, điều khiển máy (đều phải bấm Cho phép), plugin, tìm trên mạng, cửa sổ lệnh, lệnh `teo`, webhook và API, đếm token, hoàn tác dữ liệu, bộ não Grok API, ChatGPT qua Codex, Ollama trên máy
 - [x] Đợt 10, dùng hằng ngày: lệnh gạch chéo, /plan, /goal, /compact, nút trả lời, hàng chờ, nhóm chat, tìm trong mọi cuộc chat, ghim và đổi tên; trang Tài liệu sửa, xem ảnh và video, đổi tên, xoá, tải .zip; ô đánh dấu trong ghi chú; thùng rác 30 ngày; trí nhớ theo kho; nhận và xuất skill; mức suy nghĩ; MCP chạy bằng lệnh trên máy
 - [x] Đợt 11: giao diện bố trí lại theo Javis OS (menu nhóm, sáng và tối, từng trang), trang Tài nguyên máy, nhật ký bảo mật, Excel đời cũ .xls, bộ não tự điền địa chỉ (chuẩn OpenAI), nghe video YouTube không có phụ đề (chưa thử với video thật), bộ cài cho máy khác
@@ -41,6 +42,6 @@ Lập ngày 25/12/2026 từ README và 38 tài liệu của Javis 0.786. Tài li
 - Nhóm 7: vẽ ảnh cần API key OpenAI hoặc Gemini. Giọng ElevenLabs cần key ElevenLabs. Gọi thoại và đọc bằng giọng trên máy thì miễn phí.
 
 ## Có rủi ro khoá tài khoản, chỉ làm khi bạn đồng ý
-- Zalo cá nhân qua thư viện không chính thức. Nên dùng Zalo Bot hoặc Zalo OA.
+- Đã làm theo yêu cầu của bạn ở đợt 20: Zalo cá nhân qua thư viện không chính thức. Nên quét bằng Zalo phụ, không quét cùng tài khoản đang nối ở Javis.
 - Chạy việc nền liên tục bằng gói Claude cá nhân. Nên dùng key API cho việc nền.
 - Antigravity và xoay vòng nhiều tài khoản cho một gói.

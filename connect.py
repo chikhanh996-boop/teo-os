@@ -330,6 +330,8 @@ class Program:
 
     @staticmethod
     def of(conn):
+        if conn["service"] == "zalo":  # một tài khoản chỉ được chạy một phiên, nên dùng chung với bot
+            return app.zalo_me.program()
         with LOCK:
             old = PROGRAMS.get(conn["id"])
             if not old or old.p.poll() is not None:

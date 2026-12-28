@@ -40,7 +40,7 @@ function appsMore(data, again) {
     const n = data.connections.filter(c => c.service === s.id).length;
     // same: dùng chung kết nối của dịch vụ khác. page: làm ở trang khác. no: chưa nối được, kèm lý do.
     const real = s.same ? data.services.find(x => x.id === s.same) : s;
-    const open = s.pack ? null : s.page ? () => goPage(s.page, 1) : s.no || !LOCAL ? null : () => serviceSheet(real, data, again);
+    const open = s.pack ? null : s.page ? () => goPage(s.page, 1) : s.no || !LOCAL ? null : () => s.id === "zalo" ? zaloSheet(again) : serviceSheet(real, data, again);
     const site = (real.steps || []).find(t => Array.isArray(t));
     return el("div", { className: "lk-app" + (open ? "" : " still"), onclick: open },
       el("div", { className: "lk-top" }, s.pack ? packIcon(s.pack) : appIcon(s, 18), el("div", { className: "lk-name grow" }, s.name),

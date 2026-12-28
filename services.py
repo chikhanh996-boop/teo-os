@@ -9,7 +9,6 @@ JSON_FILE = {"key": "file", "label": "Đường dẫn tới file JSON của serv
 SERVICE_ACCOUNT = [["Trong Google Cloud, tạo một service account rồi tạo khoá dạng JSON. File khoá được tải về máy.", "Mở Service Accounts", "https://console.cloud.google.com/iam-admin/serviceaccounts"],
                    "Cất file JSON vào thư mục riêng, không gửi cho ai, rồi dán đường dẫn của nó vào ô dưới."]
 RUNS = "Kết nối này tải và chạy một chương trình trên máy, với quyền của bạn. "
-ZALO = "https://git.javisos.com/javis-zalo/archive/v1.16.0.tar.gz"
 
 SERVICES = {
     "google": {
@@ -151,10 +150,8 @@ SERVICES = {
                   "Trong Google Ads → Quản trị → Quyền truy cập, thêm email của service account.", SERVICE_ACCOUNT[1]],
         "fields": [JSON_FILE, {"key": "developer", "label": "Developer token (nếu có)", "optional": True, "secret": True}, {"key": "manager", "label": "ID tài khoản quản lý (nếu có)", "hint": "1234567890", "optional": True}], "warn": RUNS + "Cần uv."},
     "zalo": {
-        "name": "Zalo Agent", "icon": "", "kind": "stdio", "command": "npx -y --prefer-offline " + ZALO + " mcp start", "set": {}, "env": {},
-        "about": "Đọc tin, tìm cuộc chat, xem thành viên nhóm và gửi tin bằng tài khoản Zalo cá nhân của bạn, đăng nhập bằng quét mã QR.",
-        "steps": ["Mở cửa sổ lệnh (trang Nâng cao, hoặc PowerShell của Windows) và chạy: npx -y --prefer-offline " + ZALO + " login", "Mã QR hiện ra. Mở Zalo trên điện thoại, bấm biểu tượng quét mã và quét.", "Quay lại đây bấm Kết nối."],
-        "warn": "Đây không phải cách chính thức của Zalo, tài khoản có thể bị khoá. Nên dùng Zalo phụ. " + RUNS + "Cần Node.js 20 trở lên."},
+        "name": "Zalo Agent", "icon": "", "kind": "stdio", "command": "node", "set": {}, "env": {},  # lệnh thật ở zalo_me.py
+        "about": "Đọc tin, tìm cuộc chat, xem nhóm, gửi tin và thả cảm xúc bằng tài khoản Zalo cá nhân của bạn, đăng nhập bằng quét mã QR."},
     "notebooklm": {
         "name": "Google NotebookLM", "icon": "", "kind": "stdio", "command": "uvx --from notebooklm-py[mcp]@latest notebooklm-mcp", "set": {}, "env": {"auth": "NOTEBOOKLM_AUTH_JSON"},
         "about": "Xem sổ, đọc nguồn, hỏi đáp trong sổ, thêm nguồn và tạo tóm tắt trên NotebookLM.",

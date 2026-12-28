@@ -235,27 +235,39 @@ async function noteGraph(add) {
 // ---------- Tự học ----------
 // Một chip chọn: chấm đặc là đang chọn. Bấm là lưu ngay, nên trang không cần nút lưu riêng.
 const pickChip = (text, on, run, title = "") => Object.assign(btn((on ? "● " : "○ ") + text, run, "br-pick" + (on ? " on" : ""), title), { ariaPressed: String(!!on) });
+const LEARN_ICON = { memory: "brain", wiki: "book-open", skill: "sparkles", role: "bot", flow: "workflow", job: "list-todo" };
+const LEARN_MODE = { try: "Tèo chỉ cho xem sẽ ghi gì, không ghi thật.", propose: "Tèo đề xuất, bạn duyệt rồi mới ghi.", auto: "Tèo ghi luôn, bạn hoàn tác được. Việc và điều trái với trí nhớ cũ vẫn phải chờ bạn duyệt." };
 async function noteLearn(k) {
-  const set = mode => async () => { if (mode !== k.learn) { await post("learn", { mode }); toast("Đã lưu"); show("notes"); } };
-  const go = btn([icon("play"), " Học ngay"], () => busy(go, "Đang đọc hội thoại...", async () => {
-    const { count } = await post("learn");
-    toast(count ? `Tìm được ${count} điều.` : "Không có gì mới đáng nhớ.");
-    show("notes");
-  }), "go");
+  const save = body => async () => { await post("learn", body); toast("Đã lưu"); show("notes"); };
+  const set = mode => mode === k.learn ? () => {} : save({ mode });
+  // Chạy xong hoặc hỏng đều vẽ lại, để nút Dừng và dòng báo lỗi đúng với thực tế.
+  const run = (text, body, told) => async e => { const b = e.currentTarget; try { toast(told(await busy(b, text, () => post("learn", body)))); } finally { if (state.noteTab === "learn") show("notes"); } };
   const act = (id, action) => async () => { await post("learned", { id, action }); show("notes"); };
-  const entry = (i, ...buttons) => el("div", { className: "th-entry" }, el("b", {}, icon(i.kind === "memory" ? "brain" : "book-open", 15), i.kind === "memory" ? " Trí nhớ" : " " + i.title), el("div", { className: "th-text" }, i.body),
+  const kindName = Object.fromEntries(k.kinds);
+  const entry = (i, ...buttons) => el("div", { className: "th-entry" }, el("b", {}, icon(LEARN_ICON[i.kind], 15), " " + kindName[i.kind] + (i.title ? ": " + i.title : "")), el("div", { className: "th-text" }, i.body),
     i.old && el("p", { className: "late" }, "Sẽ thay điều cũ: " + i.old), el("div", { className: "row" }, el("span", { className: "dim grow" }, `Từ ${i.source} · ${time(i.created)}`), buttons));
   const group = (label, chips, hint) => el("div", { className: "th-field" }, el("span", {}, label), el("div", { className: "th-chips" }, chips), hint && el("small", {}, hint));
+  const kinds = k.kinds.filter(x => x[2]).map(x => x[0]), part = (title, list, draw) => [el("h3", {}, title), ...(list.length ? list.map(draw) : [el("p", { className: "dim" }, "Không có gì.")])];
+  const s = k.stats, num = n => n.toLocaleString("vi-VN");
   return [el("div", { className: "th-grid" },
     group("Bật tự học", [pickChip("Đang bật", !!k.learn, set(k.learn || "propose")), pickChip("Đang tắt", !k.learn, set(""))], "Tèo tự rút điều đáng nhớ từ các cuộc chat của bạn."),
-    group("Chế độ ghi", [pickChip("Đề xuất", k.learn === "propose", set("propose"), "Tèo đề xuất, chờ bạn duyệt rồi mới ghi"), pickChip("Tự ghi", k.learn === "auto", set("auto"), "Tèo ghi luôn, bạn hoàn tác được")],
-      k.learn === "auto" ? "Tèo ghi luôn vào trí nhớ và wiki, bạn hoàn tác được ở nhật ký bên dưới." : k.learn ? "Tèo chỉ đề xuất, bạn duyệt rồi mới ghi." : "Đang tắt. Chọn một chế độ là bật luôn."),
-    el("p", { className: "dim" }, "Chỉ học từ lời bạn nói, nhiều nhất 30 phút một lần khi bạn ngừng chat, mỗi lần tốn một lượt AI. Điều trái với trí nhớ cũ luôn phải chờ bạn duyệt. Chat với khách không được học."),
-    el("div", { className: "row" }, go, k.log.length > 0 && btn([icon("undo-2"), " Hoàn tác lần ghi gần nhất"], act(k.log[0].id, "undo")))),
-    el("div", { className: "th-status" }, el("b", {}, "Chỉ số"), ` · Đang chờ duyệt: ${k.waiting.length} · Đã ghi gần đây: ${k.log.length} · ${k.learn ? "Đang bật" : "Đang tắt"}`,
-      k.learn_error && el("div", { className: "late" }, "Lần học gần nhất bị lỗi: " + k.learn_error)),
-    el("h3", {}, `Chờ bạn duyệt (${k.waiting.length})`), ...(k.waiting.length ? k.waiting.map(i => entry(i, btn("Ghi nhớ", act(i.id, "accept"), "go"), btn("Bỏ", act(i.id, "reject")))) : [el("p", { className: "dim" }, "Không có gì.")]),
-    el("h3", {}, "Nhật ký: Tèo đã ghi gần đây"), ...(k.log.length ? k.log.map(i => entry(i, btn([icon("undo-2"), " Hoàn tác"], act(i.id, "undo")))) : [el("p", { className: "dim" }, "Chưa có gì.")])];
+    group("Chế độ ghi", [["try", "Chạy thử"], ["propose", "Đề xuất"], ["auto", "Tự ghi"]].map(([id, name]) => pickChip(name, k.learn === id, set(id), LEARN_MODE[id])), LEARN_MODE[k.learn] || "Đang tắt. Chọn một chế độ là bật luôn."),
+    group("Học cái gì", k.kinds.map(([id, name, on]) => pickChip(name, on, save({ kinds: on ? kinds.filter(x => x !== id) : [...kinds, id] }))),
+      "Kỹ năng mới được thêm ở trạng thái tắt. Vai và chuỗi bước mới chỉ nằm sẵn, không tự chạy. Việc luôn chờ bạn duyệt."),
+    group("Curator (bảo trì định kỳ)", [pickChip("Bật", !!k.curator, save({ curator: true })), pickChip("Tắt", !k.curator, save({ curator: false }))], "Mỗi ngày một lần, rà điều trùng, mâu thuẫn, liên kết gãy rồi góp ý. Không tự sửa, không xoá."),
+    el("p", { className: "dim" }, "Chỉ học từ lời bạn nói, nhiều nhất 30 phút một lần khi bạn ngừng chat, mỗi lần tốn một lượt AI. Chat với khách không được học. Chọn gì là lưu ngay."),
+    el("div", { className: "row" },
+      btn([icon("play"), " Học ngay"], run("Đang đọc hội thoại...", {}, r => r.count ? `Tìm được ${r.count} điều.` : "Không có gì mới đáng nhớ."), "go"),
+      btn([icon("refresh-cw"), " Curator ngay"], run("Đang rà...", { action: "curate" }, r => r.changed ? "Đã rà xong, xem góp ý bên dưới." : "Không có gì đổi từ lần rà trước.")),
+      btn([icon("square"), " Dừng"], async () => { await post("learn", { action: "stop" }); toast("Đang dừng..."); }),
+      k.can_undo && btn([icon("undo-2"), " Hoàn tác lần học gần nhất"], run("Đang gỡ...", { action: "undo" }, r => `Đã gỡ ${r.count} mục.` + (r.kept ? ` ${r.kept} mục bạn đã sửa nên để nguyên.` : ""))))),
+    el("div", { className: "th-status" }, el("b", {}, "Chỉ số"), ` · Ký ức: ${num(s.memory)} · Wiki: ${num(s.wiki)} · Đã học từ chat: ${num(s.done)} · Lượt AI hôm nay: ${num(s.runs)} · Token hôm nay: ${num(s.tokens)}` + (k.busy ? " · Đang chạy" : ""),
+      k.learn_error && el("div", { className: "late" }, "Lần gần nhất bị dừng hoặc lỗi: " + k.learn_error)),
+    ...(k.curate_note ? [el("h3", {}, "Góp ý của Curator"), el("div", { className: "th-entry" }, el("div", { className: "th-text" }, k.curate_note), el("span", { className: "dim" }, new Date(k.curate_at * 1000).toLocaleString("vi-VN")))] : []),
+    ...(k.tried.length ? part(`Chạy thử: nếu bật Tự ghi thì Tèo sẽ ghi (${k.tried.length})`, k.tried, i => entry(i, btn("Ghi luôn", act(i.id, "accept")))) : []),
+    ...part(`Chờ bạn duyệt (${k.waiting.length})`, k.waiting, i => entry(i, btn(i.kind === "job" ? "Cho chạy" : "Ghi nhớ", act(i.id, "accept"), "go"), btn("Bỏ", act(i.id, "reject")))),
+    ...part("Nhật ký: Tèo đã ghi gần đây", k.log, i => entry(i, i.kind !== "job" && btn([icon("undo-2"), " Hoàn tác"], act(i.id, "undo")))),
+    el("h3", {}, "Đồng bộ ghi chú với GitHub (2 chiều)"), ...noteGithub(k)];
 }
 
 // ---------- Các kho ----------

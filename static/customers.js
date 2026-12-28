@@ -2,7 +2,7 @@
 // Trang Chatbot: bot trả lời khách và hòm thư để người thật vào cuộc. Bố cục theo Javis OS: khung hai cột ở tab Hội thoại, thẻ bot ở tab Bot.
 // Dùng chung app.js, crew.js (check, nameOf, time), shell.js (icon, goPage), channels.js (GUIDE, LIGHT, CHAN_ICON, các hàm lk*).
 Object.assign(state, { botTab: "inbox", customer: null, botQuery: "", botNeed: false, botPick: "", botOpen: null });
-const KINDS = [["zalo", "Zalo Bot"], ["telegram", "Telegram"], ["messenger", "Messenger (Fanpage)"], ["shopee", "Shopee"], ["tiktokshop", "TikTok Shop"]];
+const KINDS = [["zalo", "Zalo Bot"], ["zalome", "Zalo cá nhân (quét QR)"], ["telegram", "Telegram"], ["messenger", "Messenger (Fanpage)"], ["shopee", "Shopee"], ["tiktokshop", "TikTok Shop"]];
 const PAGE_GUIDE = ["Mở developers.facebook.com bằng tài khoản quản trị Fanpage, vào Ứng dụng của tôi, bấm Tạo ứng dụng.",
   "Chọn trường hợp sử dụng Tương tác với khách hàng trên Messenger from Meta, rồi tạo xong ứng dụng.",
   "Trong phần cài đặt Messenger API, kết nối Fanpage của bạn và cấp đủ quyền pages_messaging, pages_manage_metadata, pages_read_engagement.",
@@ -195,9 +195,10 @@ function newBot() {
   const go = el("button", { className: "go" }, "Tạo bot");
   (channel.onchange = () => {
     market = MARKET[channel.value] ? marketForm(channel.value) : null;
-    tokenRow.hidden = !!market;
-    token.required = !market;
-    steps.replaceChildren(market ? market.node : lkSteps(GUIDE[channel.value] || PAGE_GUIDE));
+    const mine = channel.value === "zalome";
+    tokenRow.hidden = !!market || mine;
+    token.required = !market && !mine;
+    steps.replaceChildren(mine ? zaloPanel() : market ? market.node : lkSteps(GUIDE[channel.value] || PAGE_GUIDE));
   })();
   const sheet = lkSheet([el("span", { className: "lk-ico" }, icon("bot", 18)), el("b", { className: "grow" }, "Tạo bot mới")], el("form", { className: "lk-form", onsubmit: async e => {
     e.preventDefault();
@@ -254,7 +255,7 @@ function botCard(b, lists) {
       open, el("p", { className: "dim" }, "Tắt: bot chỉ nói theo thông tin và tài liệu ở trên. Bật: hỏi gì cũng trả lời, riêng chuyện của bạn vẫn theo thông tin ở trên."),
       el("div", { className: "lk-foot" }, store),
       lkHead("Token và xoá bot"),
-      MARKET[b.channel] ? el("details", {}, el("summary", {}, "Đăng nhập lại shop"), relogin.node, el("div", { className: "row" }, btn("Lưu đăng nhập mới", async () => { await save({ fields: relogin.values() }); show("customers"); }, "go")))
+      b.channel === "zalome" ? btn([icon("log-in"), "Đăng nhập Zalo"], () => zaloSheet(() => show("customers"))) : MARKET[b.channel] ? el("details", {}, el("summary", {}, "Đăng nhập lại shop"), relogin.node, el("div", { className: "row" }, btn("Lưu đăng nhập mới", async () => { await save({ fields: relogin.values() }); show("customers"); }, "go")))
         : el("div", { className: "row" }, token, btn("Thay token", async () => { if (token.value) { await save({ token: token.value }); show("customers"); } })),
       el("div", { className: "lk-acts" }, el("span", { className: "grow" }),
         btn([icon("trash-2"), "Xoá bot"], async () => { if (confirm(`Xoá bot ${b.name} cùng toàn bộ cuộc chat với khách của nó? Không khôi phục được.`)) { await save({ delete: true }); show("customers"); } }, "bad"))]);

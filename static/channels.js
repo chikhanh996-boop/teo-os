@@ -40,7 +40,7 @@ Object.assign(GUIDE, {
     "Mục App Settings, Basic: chép App Secret.", "Lưu ở đây xong, vào WhatsApp, Configuration: dán địa chỉ nhận tin và mã xác minh hiện bên dưới, rồi bật mục messages."],
 });
 const CHAN_SITE = { lark: "https://open.larksuite.com/app", discord: "https://discord.com/developers/applications", slack: "https://api.slack.com/apps", whatsapp: "https://developers.facebook.com/apps" };
-const CHAN_ICON = { telegram: "send", zalo: "message-circle", messenger: "messages-square", lark: "send", discord: "messages-square", whatsapp: "message-circle", shopee: "tag", tiktokshop: "tag" };
+const CHAN_ICON = { telegram: "send", zalo: "message-circle", zalome: "message-circle", messenger: "messages-square", lark: "send", discord: "messages-square", whatsapp: "message-circle", shopee: "tag", tiktokshop: "tag" };
 const CHAN_LOGO = { lark: "lark.png", slack: "slack.webp", zalo: "zalo-mark.png" };
 const chanPic = (id, size) => CHAN_LOGO[id] ? el("img", { src: "/logos/" + CHAN_LOGO[id], alt: "" }) : icon(CHAN_ICON[id], size);
 // Trạng thái bot đang chạy: [lớp màu của chấm và pill, chữ].

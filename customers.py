@@ -3,6 +3,7 @@
 Người lạ nhắn được cho bot, nên bot KHÔNG có lệnh nào và không thấy trí nhớ, ghi chú, dịch vụ đã nối hay file khác của chủ:
 nó chỉ biết phần chủ viết cho bot và các file trong thư mục tài liệu riêng của bot.
 """
+import collections
 import json
 import mimetypes
 import subprocess
@@ -39,11 +40,12 @@ CREATE TABLE IF NOT EXISTS reminders(id INTEGER PRIMARY KEY AUTOINCREMENT, custo
   due TEXT NOT NULL, repeat TEXT DEFAULT '', text TEXT NOT NULL);
 """
 GRAPH = "https://graph.facebook.com/v26.0"
-NAMES = {"telegram": "Telegram", "zalo": "Zalo Bot", "messenger": "Messenger", "shopee": "Shopee", "tiktokshop": "TikTok Shop"}
+NAMES = {"telegram": "Telegram", "zalo": "Zalo Bot", "zalome": "Zalo cá nhân", "messenger": "Messenger", "shopee": "Shopee", "tiktokshop": "TikTok Shop"}
 LOCAL_ONLY = {"bot"}  # token, tài liệu và luật của bot chỉ đổi được khi ngồi trước máy tính
 MODES = {"ai", "human", "off"}
 GATHER = 4  # giây chờ khách nhắn nốt rồi mới trả lời một lần
 EVERY = 15  # giây giữa hai lần hỏi tin Messenger, Meta giới hạn số lượt gọi mỗi ngày
+POLL = 3  # giây giữa hai lần xem tin mới của Zalo cá nhân, chỉ hỏi chương trình trên máy này
 PER_HOUR = 20  # số câu tối đa cho một khách mỗi giờ, để không ai đốt hết lượt AI
 OLD = timedelta(hours=12)
 FILE = re.compile(r"\[FILE:\s*([^\]\n]+)\]\n?(.*?)(?:\n?\[/FILE\]|\Z)", re.S)
@@ -56,6 +58,9 @@ FEELS = {
     "dỗi": ("😢", "7e0fde69e32c0a72533d"), "chịu thua": ("🤔", "fc4740217d64943acd75"), "cố gắng": ("💯", "060ab76c8a2963773a38"), "hết pin": ("😴", "843d265b1b1ef240ab0f"),
     "chào": ("🤗", "99683f0e024beb15b25a"), "ngủ ngon": ("😴", "ef6256046b41821fdb50"),
 }
+# Zalo cá nhân thả cảm xúc thật vào tin, tên theo zalo_add_reaction
+ZALO_FEELS = {"tim": "heart", "like": "like", "haha": "haha", "giỏi quá": "like", "nể": "wow", "cảm ơn": "heart", "buồn": "cry", "ngại": "kiss",
+              "dỗi": "angry", "chịu thua": "confused", "cố gắng": "ok", "hết pin": "cry", "chào": "heart", "ngủ ngon": "heart"}
 FEEL = re.compile(r"\[THẢ:\s*([^\]\n]*)\]", re.I)
 FEEL_RULE = f"""# Thả cảm xúc
 Tin nào đáng thả tim, like hay cười thì thêm đúng một dòng cuối [THẢ: tên]. Tên chỉ được là: {", ".join(FEELS)}. App đổi dòng đó thành biểu tượng hoặc sticker thật, đừng nhắc tới nó trong câu trả lời.
@@ -78,6 +83,7 @@ bots, lock, at_once = {}, threading.Lock(), threading.Semaphore(3)
 
 class CustomerBot(Bot):
     menu = []
+    shy = False  # True: ai nhắn tới cũng phải chờ chủ cho phép, không riêng gì nhóm
 
     def __init__(self, row, token):
         self.id, self.busy, self.fresh, self.since = row["id"], set(), {}, row["since"]
@@ -106,7 +112,7 @@ class CustomerBot(Bot):
         docs = [{**f, "kind": kind}] if kind and bot and bot["open"] else []
         if m.get("crowd"):
             left = [(at, f) for at, f in self.loose.get(m["user"], []) if time.monotonic() - at < LOOSE]
-            if (text := self.called(text)) is None:
+            if (text := m["asked"] if "asked" in m else self.called(text)) is None:
                 if docs:  # chỉ nhớ đường dẫn trong bộ nhớ, chưa tải; có người tag bot thì mới đọc
                     self.loose[m["user"]] = [*left, (time.monotonic(), docs[0])][-3:]
                 return  # người ta nói chuyện với nhau: không trả lời, không lưu
@@ -146,7 +152,7 @@ class CustomerBot(Bot):
         phone, email = re.search(r"(?<!\d)(?:\+?84|0)(?:[ .-]?\d){9}(?!\d)", text), re.search(r"[\w.+-]+@[\w-]+\.[\w.-]*\w", text)
         with app.db() as con:
             con.execute("INSERT INTO customers(bot_id,user,name,crowd,mode) VALUES(?,?,?,?,?) ON CONFLICT(bot_id,user) DO UPDATE SET name=CASE WHEN excluded.name='' THEN name ELSE excluded.name END",
-                        (self.id, user, name[:60], int(bool(crowd)), "off" if crowd else "ai"))
+                        (self.id, user, name[:60], int(bool(crowd)), "off" if crowd or self.shy else "ai"))
             c = con.execute("SELECT * FROM customers WHERE bot_id=? AND user=?", (self.id, user)).fetchone()
             if not con.execute("INSERT OR IGNORE INTO talks(customer_id,who,text,mid,created) VALUES(?,?,?,?,?)", (c["id"], who, text, mid, f"{datetime.fromtimestamp(at or time.time()):%Y-%m-%dT%H:%M}")).rowcount:
                 return None, 0
@@ -252,6 +258,8 @@ class CustomerBot(Bot):
             if len(last) > 1 and FEEL.search(last[1]["text"]):  # mỗi sticker tính một tin trong gói tháng, nên không gửi hai lần liền
                 return
             r = self.api("sendSticker", chat_id=user, sticker=sticker)
+        elif self.channel == "zalome":
+            r = self.api("react", chat_id=user, message_id=mid, reaction=ZALO_FEELS[feel])
         else:
             return
         if r.get("ok"):
@@ -404,6 +412,113 @@ class Messenger(CustomerBot):
             "SELECT t.text FROM talks t JOIN customers c ON c.id=t.customer_id WHERE c.bot_id=? AND c.user=? AND t.who!='customer' AND t.mid IS NULL ORDER BY t.id DESC LIMIT 30", self.id, user))
 
 
+class ZaloMe(CustomerBot):
+    """Zalo cá nhân của chủ, qua phiên đã quét QR trong zalo_me.py. Bạn bè của chủ cũng nhắn vào đây nên bot chỉ nói ở cuộc chat chủ đã cho phép."""
+    shy = True
+
+    def api(self, method, within=30, **p):
+        me, to = app.zalo_me.who(), p.get("chat_id")
+        if not me:
+            return {"ok": False, "error_code": 401, "description": "Chưa đăng nhập Zalo cá nhân"}
+        try:
+            if method == "getMe":
+                app.zalo_me.program()
+                return {"ok": True, "result": {"display_name": me["name"]}}
+            where = {"threadId": to, "threadType": self.crowd(to)}
+            if method == "sendMessage":
+                self.sent.append(p["text"].strip())
+                app.zalo_me.call("zalo_send_message", **where, text=p["text"])
+            elif method == "react":
+                app.zalo_me.call("zalo_add_reaction", **where, msgId=p["message_id"], reaction=p["reaction"])
+            else:
+                app.zalo_me.call("zalo_send_typing", **where)
+            return {"ok": True}
+        except (ValueError, OSError) as e:
+            return {"ok": False, "error_code": 400, "description": str(e)[:300]}
+
+    def __init__(self, row, token):
+        self.sent, self.born = collections.deque(maxlen=200), time.time()
+        super().__init__(row, token)
+
+    def crowd(self, user):
+        row = app.one("SELECT crowd FROM customers WHERE bot_id=? AND user=?", self.id, user)
+        return int(bool(row and row["crowd"]))
+
+    def failed(self, r):
+        self.state = "error"
+        if r.get("error_code") == 401:
+            self.note = "Chưa đăng nhập Zalo cá nhân. Mở phần Cài đặt của bot để quét mã QR."
+            return True
+        self.note = f"{r.get('description')}. Tèo tự thử lại mỗi phút; nếu cứ báo vậy thì quét lại mã QR."
+        self.off.wait(60)
+        return False
+
+    def send_file(self, user, path):
+        with tempfile.TemporaryDirectory(dir=app.zalo_me.outbox(), ignore_cleanup_errors=True) as box:  # chương trình chỉ gửi file nằm trong thư mục này
+            copy = Path(box).resolve() / path.name
+            copy.write_bytes(path.read_bytes())
+            app.zalo_me.call("zalo_send_file", threadId=user, threadType=self.crowd(user), paths=[str(copy)])
+
+    def listen(self):
+        since, live = 0, None
+        while not self.off.is_set():
+            try:
+                now = app.zalo_me.program()
+                if now is not live:  # chương trình chạy lại thì số thứ tự tin cũng đếm lại từ đầu
+                    since, live = 0, now
+                r = app.zalo_me.call("zalo_get_messages", since=since, limit=100)
+            except (ValueError, OSError) as e:
+                if self.off.is_set() or self.failed({"error_code": 0 if app.zalo_me.who() else 401, "description": str(e)[:200]}):
+                    return
+                continue
+            self.state, self.note = "on", ""
+            since = r.get("cursor") or since
+            for m in r.get("messages") or []:
+                try:
+                    self.read(m)
+                except Exception:  # noqa: BLE001 - một tin lạ không được làm chết cả kênh
+                    traceback.print_exc()
+            if not r.get("hasMore"):
+                self.off.wait(POLL)
+
+    def read(self, m):
+        crowd, text, at = m.get("threadType") == "group", str(m.get("text") or "").strip(), (m.get("timestamp") or 0) / 1000
+        user, kind = str(m["threadId"]), str(m.get("type") or "text")
+        known = app.one("SELECT * FROM customers WHERE bot_id=? AND user=?", self.id, user)
+        if m.get("isSelf"):
+            # Chủ tự trả lời trên điện thoại: bot nhường. Trong nhóm thì chủ nói chuyện bình thường, bot không bị tắt.
+            if not crowd and known and known["mode"] != "off" and kind == "text" and at >= self.born and text not in self.sent:
+                id_, _ = self.save(user, "", "you", text, str(m["id"]), at)
+                if id_:
+                    done(id_)
+                    set_mode(id_, "human")
+            return
+        if kind == "reaction" or at < self.since:
+            return
+        if not crowd and known and known["mode"] == "off":  # chuyện riêng của chủ với bạn bè: không lưu lại
+            return
+        out = {"user": user, "name": str(m.get("senderName") or ""), "crowd": crowd, "title": str(m.get("threadName") or ""), "id": m["id"], "at": at, "text": text}
+        thing = m.get("attachment") or {}
+        link, title = str(thing.get("url") or ""), str(thing.get("description") or "")
+        if kind != "text" and link.startswith("https://"):
+            names = {"chat.photo": "anh.jpg", "chat.voice": "tin-thoai.ogg", "share.file": title or "file.txt"}
+            if kind in names:
+                out["file"], out["voice"] = {"url": link, "name": names[kind], "size": None}, kind == "chat.voice"
+                out["text"] = "" if text in (link, title) else text
+                if kind != "share.file":
+                    out["other"] = "ảnh" if kind == "chat.photo" else "tin thoại"
+            elif link not in text:
+                out["text"] = f"{text}\n{link}".strip()
+        elif kind not in ("text", "webchat"):
+            out["text"], out["other"] = "", "sticker" if "sticker" in kind else "loại tin này"
+        me, quote = app.zalo_me.who() or {}, m.get("replyTo") or {}
+        if quote.get("text") and str(quote.get("senderId")) != me.get("id"):
+            out["text"] = f"{out['text']}\n(trả lời tin của {quote.get('senderName') or 'người khác'}: {str(quote['text'])[:500]})"
+        if crowd and me.get("id") and (me["id"] in map(str, m.get("mentions") or []) or str(quote.get("senderId")) == me["id"]):
+            out["asked"] = self.called(out["text"]) or out["text"]
+        self.receive(out)
+
+
 # ---------- Trạng thái của khách ----------
 
 def pending(id_):
@@ -508,7 +623,7 @@ nội dung đầy đủ, dùng được ngay
 def build(bot, query, name="", crowd=0, more=""):
     role = app.one("SELECT name,prompt FROM roles WHERE id=?", bot["role_id"]) if bot["role_id"] else None
     return "\n\n".join(filter(None, [
-        bot.get("channel") in ("telegram", "zalo") and FEEL_RULE,
+        bot.get("channel") in ("telegram", "zalo", "zalome") and FEEL_RULE,
         f"Bạn là {bot['name']}, đang trả lời tin nhắn của khách qua {NAMES[bot['channel']]} thay cho chủ. Khách là người lạ. Bây giờ là {datetime.now():%H:%M} {DAYS[datetime.now().weekday()]} {datetime.now():%d/%m/%Y}." + (f" Tên hiển thị của khách: {name}." if name and not crowd else ""),
         crowd and "Đây là nhóm chat nhiều người, mỗi tin ghi tên người gửi ở đầu. Trả lời đúng người vừa gọi bạn, gọn hơn chat riêng. Cả nhóm đều đọc được: không hỏi và không nhắc lại số điện thoại, địa chỉ hay chuyện riêng của ai, cần những thứ đó thì mời nhắn riêng cho bạn.",
         f"""Quy tắc:
@@ -707,7 +822,7 @@ def restart(id_):
             old.off.set()
         token = app.load_secret(f"bot:{id_}")
         if row and row["active"] and token:
-            bots[id_] = {"messenger": Messenger, **app.markets.KINDS}.get(row["channel"], CustomerBot)(row, token)
+            bots[id_] = {"messenger": Messenger, "zalome": ZaloMe, **app.markets.KINDS}.get(row["channel"], CustomerBot)(row, token)
 
 
 def start():
@@ -797,6 +912,8 @@ def save_bot(body):
         path.mkdir(parents=True, exist_ok=True)
         v["docs"] = path.relative_to(app.folder().resolve()).as_posix()
     token = str(body.get("token") or "").strip()
+    if channel == "zalome":
+        token = "" if old else "zalome"  # không có token, phiên đăng nhập nằm ở zalo_me.py
     if channel in app.markets.KINDS:
         token = app.markets.token(channel, body["fields"], id_) if "fields" in body else ""
     elif token:
@@ -823,6 +940,12 @@ def save_bot(body):
 
 
 def check_token(channel, token, id_):
+    if channel == "zalome":
+        if not app.zalo_me.who():
+            raise ValueError("Chưa đăng nhập Zalo cá nhân, quét mã QR trước đã")
+        if taken(channel, token):
+            raise ValueError("Zalo cá nhân đã có một bot rồi, chỉnh bot đó thay vì tạo thêm")
+        return
     if channel == "messenger":
         if not re.fullmatch(r"[A-Za-z0-9_|.-]{20,}", token):
             raise ValueError("Token Messenger không đúng dạng, thường bắt đầu bằng EAA")

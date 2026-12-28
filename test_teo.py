@@ -1037,6 +1037,112 @@ class Customers(unittest.TestCase):
     def act(self, action, **more):
         return customers.handle("customer", {"id": self.customer()["id"], "action": action, **more})
 
+    def zalo_me(self):
+        """Zalo cá nhân với chương trình giả, không đăng nhập thật."""
+        me, calls, feed = app.zalo_me, [], []
+
+        class Fake:
+            class p:
+                poll = staticmethod(lambda: None)
+
+            def ask(_, method, params):
+                name, a = params["name"], params["arguments"]
+                if name == "zalo_get_messages":
+                    return {"content": [{"type": "text", "text": json.dumps({"messages": feed[a["since"]:], "cursor": len(feed), "hasMore": False})}]}
+                calls.append((name, {**a, "raw": Path(a["paths"][0]).read_bytes()} if "paths" in a else a))
+                return {"content": [{"type": "text", "text": "{}"}]}
+        fake = Fake()
+        old = me.program, customers.POLL
+        me.program, customers.POLL = lambda: fake, 0.05
+        app.put_set("zalo_me", json.dumps({"id": "77", "name": "Tèo Phụ"}))
+
+        def back():
+            for b in app.rows("SELECT id FROM bots"):
+                customers.handle("bot", {"id": b["id"], "delete": True})
+            me.program, customers.POLL = old
+            app.put_set("zalo_me", "")
+        self.addCleanup(back)
+
+        def come(id_, text="", group=False, **more):
+            feed.append({"id": id_, "threadId": "g1" if group else "u1", "threadType": "group" if group else "dm", "senderId": "5", "senderName": "Mai", "isSelf": False, "text": text,
+                         "timestamp": int(time.time() * 1000) + 1000, "type": "text", "attachment": None, "replyTo": None, "mentions": None, "threadName": "Nhóm vui" if group else None, **more})
+        return calls, come
+
+    def test_zalo_me(self):
+        with self.assertRaisesRegex(ValueError, "quét mã QR"):
+            self.bot("zalome")
+        calls, come = self.zalo_me()
+        self.brain("Dạ có\n[THẢ: haha]")
+        id_ = self.bot("zalome", open=True)
+        with self.assertRaisesRegex(ValueError, "đã có một bot"):
+            self.bot("zalome", on=False)
+        said = lambda: [a["text"] for n, a in calls if n == "zalo_send_message"]
+        come("1", "chào em")
+        self.wait(lambda: app.rows("SELECT * FROM customers"))
+        time.sleep(0.4)
+        self.assertEqual((self.customer()["mode"], said(), self.asked), ("off", [], []))  # bạn bè của chủ: chờ chủ cho phép
+        come("2", "chuyện riêng")
+        time.sleep(0.3)
+        self.assertEqual(len(app.rows("SELECT * FROM talks")), 1)  # đang tắt thì không lưu chuyện riêng
+        self.act("mode", value="ai")
+        come("3", "còn hàng không")
+        hearts = lambda: {a["msgId"]: a for n, a in calls if n == "zalo_add_reaction"}
+        self.wait(lambda: "3" in hearts())  # vừa cho phép thì bot trả lời luôn tin đang chờ, rồi tới tin này
+        self.assertEqual(hearts()["3"], {"threadId": "u1", "threadType": 0, "msgId": "3", "reaction": "haha"})
+        come("4", said()[-1], isSelf=True)  # tin của chính bot dội lại
+        time.sleep(0.3)
+        self.assertEqual(self.customer()["mode"], "ai")
+        path = app.folder() / "gia.txt"
+        path.write_text("bảng giá", encoding="utf-8")
+        customers.bots[id_].send_file("u1", path)
+        sent = calls[-1]
+        self.assertEqual((sent[0], sent[1]["raw"].decode(), Path(sent[1]["paths"][0]).exists()), ("zalo_send_file", "bảng giá", False))
+        come("5", "để anh trả lời", isSelf=True)  # chủ tự nhắn trên điện thoại
+        self.wait(lambda: self.customer()["mode"] == "human")
+
+    def test_zalo_me_group(self):
+        calls, come = self.zalo_me()
+        self.brain("Có mặt")
+        self.bot("zalome", open=True)
+        come("1", "mọi người ăn chưa", group=True)
+        come("2", "@Tèo Phụ ơi", group=True, mentions=["77"])
+        self.wait(lambda: app.rows("SELECT * FROM customers"))
+        self.assertEqual((self.customer()["name"], self.customer()["mode"]), ("Nhóm vui", "off"))
+        self.act("mode", value="ai")
+        come("3", "nói chuyện riêng", group=True)
+        come("4", "đúng không", group=True, replyTo={"senderId": "77", "senderName": "Tèo Phụ", "text": "Có mặt", "msgId": "9"})
+        heard = lambda: " ".join(t["text"] for t in app.rows("SELECT text FROM talks WHERE who='customer'"))
+        self.wait(lambda: "đúng không" in heard() and not customers.pending(self.customer()["id"]))
+        self.assertEqual({a["threadType"] for n, a in calls if n == "zalo_send_message"}, {1})
+        talk = heard()
+        self.assertNotIn("nói chuyện riêng", talk)
+        self.assertNotIn("ăn chưa", talk)
+
+    def test_zalo_me_sign_in(self):
+        me = app.zalo_me
+        old = me.install, me.command, me.join
+        self.addCleanup(lambda: [setattr(me, k, v) for k, v in zip(("install", "command", "join"), old)] and app.put_set("zalo_me", ""))
+        code = app.DATA / "dang nhap gia.py"
+        joined = []
+        me.install, me.command, me.join = lambda: None, lambda *a: [sys.executable, str(code)], lambda: joined.append(1)
+        png = base64.b64encode(b"PNG-gia").decode()
+        code.write_text(f"import json,time\nprint('rac')\nprint(json.dumps({{'event':'qr','image':'{png}'}}),flush=True)\ntime.sleep(1)\nprint(json.dumps({{'event':'login_success','ownId':'77','name':'Teo'}}),flush=True)\ntime.sleep(60)")
+        me.handle({"action": "login"})
+        self.wait(lambda: me.status()["step"] == "qr")
+        self.assertEqual(me.held["qr"], b"PNG-gia")
+        self.wait(lambda: me.status()["step"] == "")
+        self.assertEqual((me.who(), me.held["qr"], joined, me.status()["note"]), ({"id": "77", "name": "Teo"}, b"", [1], ""))
+        code.write_text(f"import json,time\nprint(json.dumps({{'event':'qr','image':'{png}'}}),flush=True)\ntime.sleep(60)")
+        me.handle({"action": "login"})
+        self.wait(lambda: me.status()["step"] == "qr")
+        p = me.held["login"]["p"]
+        me.handle({"action": "cancel"})
+        self.wait(lambda: p.poll() is not None)
+        self.assertEqual((me.status()["step"], me.held["qr"]), ("", b""))
+        code.write_text("import json\nprint(json.dumps({'event':'login_error','message':'het han'}),flush=True)")
+        me.handle({"action": "login"})
+        self.wait(lambda: "het han" in me.status()["note"])
+
     def test_sends_file_to_customer(self):
         """Người thật gửi file: khách nhận được, bot nhường, hòm thư ghi tên người gửi. Bot tắt thì báo lỗi."""
         self.brain("Chào chị")
@@ -1638,6 +1744,73 @@ class Knowledge(unittest.TestCase):
         knowledge.act(waiting[0]["id"], "undo")
         self.assertEqual(texts()[0], "Làm phim ngang 16:9")
         self.assertIsNone(knowledge.learn())  # chưa đủ 30 phút
+
+    def test_learning_modes_and_kinds(self):
+        for t in ("skills", "roles", "flows", "jobs"):
+            with app.db() as con:
+                con.execute(f"DELETE FROM {t}")
+        chat = app.insert("chats", {"title": "x"})
+        with app.db() as con:
+            con.execute("INSERT INTO messages(chat_id,who,text,created) VALUES(?,'user','Mỗi lần xuất phim thì soát màu rồi mới xuất nhé','2020-01-01T00:00')", (chat,))
+        dispatch, jobs.dispatch = jobs.dispatch, lambda: None
+        self.addCleanup(setattr, jobs, "dispatch", dispatch)
+        i = lambda title, body: {"title": title, "body": body, "quote": "soát màu rồi mới xuất", "confidence": 3}
+        seen = []
+        app.say = lambda system, *_: seen.append(system) or json.dumps({"skills": [i("Xuất phim", "Khi cần xuất phim\n1. Soát màu\n2. Xuất")], "roles": [i("Người soát", "Soát màu kỹ")],
+                                                                       "flows": [i("Xuất tập", "Ra tập mới\n- Soát màu\n- Xuất"), i("Một bước", "x\n- y")], "jobs": [i("Xuất tập 2", "Xuất bản cuối")]})
+        count = lambda: [len(app.rows(f"SELECT id FROM {t}")) for t in ("skills", "roles", "flows", "jobs")]
+        again = lambda: app.put_set("learned_to", "0")
+        self.assertEqual(knowledge.learn(True), 0)  # bốn loại này mặc định tắt
+        self.assertNotIn("- skills:", seen[-1])
+        knowledge.handle("learn", {"kinds": ["skill", "role", "flow", "job", "bậy"]})
+        self.assertEqual(knowledge.picked(), ["skill", "role", "flow", "job"])
+        app.put_set("learn", "try")
+        again()
+        self.assertEqual((knowledge.learn(True), count(), len(knowledge.status()["tried"])), (4, [0, 0, 0, 0], 4))
+        self.assertIn("- skills:", seen[-1])
+        app.put_set("learn", "auto")
+        again()
+        self.assertEqual((knowledge.learn(True), count()), (4, [1, 1, 1, 0]))
+        skill = app.one("SELECT * FROM skills")
+        self.assertEqual((skill["active"], skill["description"], skill["body"]), (0, "Khi cần xuất phim", "1. Soát màu\n2. Xuất"))
+        self.assertEqual([s["task"] for s in json.loads(app.one("SELECT steps FROM flows")["steps"])], ["Soát màu", "Xuất"])
+        waiting = knowledge.status()["waiting"]
+        self.assertEqual([w["kind"] for w in waiting], ["job"])
+        again()
+        self.assertEqual(knowledge.learn(True), 0)  # không tạo trùng
+        app.update("roles", app.one("SELECT id FROM roles")["id"], {"prompt": "bạn đã sửa"})
+        self.assertEqual(knowledge.handle("learn", {"action": "undo"}), {"count": 2, "kept": 1})
+        self.assertEqual(count(), [0, 1, 0, 0])
+        knowledge.act(waiting[0]["id"], "accept")
+        self.assertEqual(app.one("SELECT title,status FROM jobs"), {"title": "Xuất tập 2", "status": "queued"})
+
+    def test_curator_only_suggests_and_stop(self):
+        app.insert("notes", {"title": "Ánh sáng", "body": "xem [[Không có]]"})
+        with app.db() as con:
+            con.execute("UPDATE notes SET kind='wiki'")
+        app.insert("memories", {"text": "Thích phở"})
+        before = app.rows("SELECT * FROM notes"), app.rows("SELECT * FROM memories")
+        app.say = lambda *_: "- Gộp hai điều"
+        self.assertEqual(knowledge.handle("learn", {"action": "curate"}), {"changed": True})
+        note = knowledge.status()["curate_note"]
+        self.assertIn("[[Không có]]", note)
+        self.assertIn("Gộp hai điều", note)
+        self.assertEqual((app.rows("SELECT * FROM notes"), app.rows("SELECT * FROM memories")), before)
+        app.say = lambda *_: self.fail("không có gì đổi thì không được tốn lượt AI")
+        self.assertEqual(knowledge.handle("learn", {"action": "curate"}), {"changed": False})
+        app.say, real = self.say, app.ask
+        self.addCleanup(setattr, app, "ask", real)
+
+        def slow(*_):
+            yield "một "
+            knowledge.handle("learn", {"action": "stop"})
+            yield "hai"
+            self.fail("đã bấm Dừng mà vẫn chạy tiếp")
+        app.ask = slow
+        app.insert("memories", {"text": "Thích bún"})
+        with self.assertRaisesRegex(app.BrainError, "Dừng"):
+            knowledge.handle("learn", {"action": "curate"})
+        self.assertFalse(knowledge.learning.locked())
 
     def test_github_two_way(self):
         server = ThreadingHTTPServer(("127.0.0.1", 0), FakeGithub)

@@ -42,9 +42,10 @@ import power
 import store
 import soul
 import updater
+import zalo_me
 from files import fold
 
-soul.app = updater.app = store.app = markets.app = channels_more.app = extra.app = power.app = power.browser.app = jobs.app = gate.app = media.app = channels.app = connect.app = customers.app = knowledge.app = sys.modules[__name__]
+zalo_me.app = soul.app = updater.app = store.app = markets.app = channels_more.app = extra.app = power.app = power.browser.app = jobs.app = gate.app = media.app = channels.app = connect.app = customers.app = knowledge.app = sys.modules[__name__]
 
 ROOT = Path(__file__).resolve().parent
 DATA = Path(os.environ.get("TEO_DATA") or ROOT / "data")
@@ -523,8 +524,16 @@ def ask(system, messages, choice=None, source="Việc khác"):
             yield {"step": f"↪️ {e} Chuyển sang {BRAINS[line[i + 1][0]]['name']}."}
 
 
-def say(system, messages, choice=None, source="Việc khác"):
-    return "".join(p for p in ask(system, messages, choice, source) if isinstance(p, str))
+def say(system, messages, choice=None, source="Việc khác", off=None):
+    """off: cờ dừng, bật lên là bỏ dở câu trả lời để khỏi tốn thêm lượt AI."""
+    out = []
+    with contextlib.closing(ask(system, messages, choice, source)) as stream:
+        for p in stream:
+            if off and off.is_set():
+                raise BrainError("Bạn vừa bấm Dừng")
+            if isinstance(p, str):
+                out.append(p)
+    return "".join(out)
 
 
 # ---------- Ngữ cảnh gửi kèm cho AI ----------
@@ -1025,11 +1034,11 @@ def run_turn(chat, stream, urls, stopped, local=False, plan=False):
 # ---------- Máy chủ ----------
 
 STATIC = {"/": ("index.html", "text/html"), "/page-chat.css": ("page-chat.css", "text/css"), "/page-work.css": ("page-work.css", "text/css"), "/page-app.css": ("page-app.css", "text/css"), "/page-brain.css": ("page-brain.css", "text/css"), "/page-link.css": ("page-link.css", "text/css"), "/page-system.css": ("page-system.css", "text/css"), "/tasks.js": ("tasks.js", "text/javascript"), "/system.js": ("system.js", "text/javascript"), "/icons.js": ("icons.js", "text/javascript"), "/shell.js": ("shell.js", "text/javascript"), "/theme.js": ("theme.js", "text/javascript"), "/app.js": ("app.js", "text/javascript"), "/crew.js": ("crew.js", "text/javascript"), "/style.css": ("style.css", "text/css"),
-          "/teo.ico": ("teo.ico", "image/x-icon"), "/phone.js": ("phone.js", "text/javascript"), "/channels.js": ("channels.js", "text/javascript"), "/connect.js": ("connect.js", "text/javascript"), "/customers.js": ("customers.js", "text/javascript"), "/wiki.js": ("wiki.js", "text/javascript"), "/voice.js": ("voice.js", "text/javascript"), "/power.js": ("power.js", "text/javascript"), "/chat.js": ("chat.js", "text/javascript"), "/files.js": ("files.js", "text/javascript"), "/query.js": ("query.js", "text/javascript"), "/store.js": ("store.js", "text/javascript"), "/soul.js": ("soul.js", "text/javascript"), "/pet.js": ("pet.js", "text/javascript"), "/pet.css": ("pet.css", "text/css"), "/page-store.css": ("page-store.css", "text/css"), "/sw.js": ("sw.js", "text/javascript"),
+          "/teo.ico": ("teo.ico", "image/x-icon"), "/phone.js": ("phone.js", "text/javascript"), "/channels.js": ("channels.js", "text/javascript"), "/connect.js": ("connect.js", "text/javascript"), "/zalo.js": ("zalo.js", "text/javascript"), "/customers.js": ("customers.js", "text/javascript"), "/wiki.js": ("wiki.js", "text/javascript"), "/voice.js": ("voice.js", "text/javascript"), "/power.js": ("power.js", "text/javascript"), "/chat.js": ("chat.js", "text/javascript"), "/files.js": ("files.js", "text/javascript"), "/query.js": ("query.js", "text/javascript"), "/store.js": ("store.js", "text/javascript"), "/soul.js": ("soul.js", "text/javascript"), "/pet.js": ("pet.js", "text/javascript"), "/pet.css": ("pet.css", "text/css"), "/page-store.css": ("page-store.css", "text/css"), "/sw.js": ("sw.js", "text/javascript"),
           "/manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json"), "/icon-192.png": ("icon-192.png", "image/png"),
           "/icon-512.png": ("icon-512.png", "image/png")}
 # Từ xa không được đụng: những thứ mở rộng quyền đọc file hoặc nới lỏng bảo mật của máy.
-LOCAL_ONLY = gate.LOCAL_ONLY | channels.LOCAL_ONLY | connect.LOCAL_ONLY | customers.LOCAL_ONLY | knowledge.LOCAL_ONLY | power.LOCAL_ONLY | store.LOCAL_ONLY | updater.LOCAL_ONLY | {"folder", "open-folder"}
+LOCAL_ONLY = gate.LOCAL_ONLY | channels.LOCAL_ONLY | connect.LOCAL_ONLY | customers.LOCAL_ONLY | knowledge.LOCAL_ONLY | power.LOCAL_ONLY | store.LOCAL_ONLY | updater.LOCAL_ONLY | zalo_me.LOCAL_ONLY | {"folder", "open-folder"}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -1161,6 +1170,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(connect.status())
         if self.command == "POST" and name in connect.LOCAL_ONLY:
             return self.reply(connect.handle(name, body))
+        if name == "zalo-me":
+            return self.reply(zalo_me.handle(body) if self.command == "POST" else zalo_me.status())
+        if call == ("GET", "zalo-qr"):
+            return self.reply(zalo_me.held["qr"], kind="image/png")
         if call == ("GET", "bots"):
             return self.reply([{k: b[k] for k in ("id", "name", "channel", "active")} for b in customers.status()] if self.staff else customers.status())
         if call == ("GET", "customers"):
